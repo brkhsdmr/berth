@@ -169,3 +169,7 @@ macOS kapak kapalı çalışmaya yalnızca adaptör takılıyken izin veriyor; p
 - Olaylar `~/Library/Logs/Berth/sleep.log`'a yazılır (release'te de): kapak (IOPMrootDomain `kIOPMMessageClamshellStateChange`, `AppleClamshellState`), uyku/uyanma, ekranlar, tutma değişiklikleri. "UYKUYA GİRİYOR … Berth tutuyor: evet" satırı yöntemin işe yaramadığı anı gösterir.
 - Uyku kapalıyken Apple menüsündeki Uyu reddediliyor ve Berth'e bir bildirim gelmiyor. Bu yüzden Berth menüsünde (ve ayarlarda) "Şimdi uyut" var: yardımcı bağlantının tutuşunu bırakır, `IOPMSleepSystem` çağırır (olmazsa `pmset sleepnow`). Berth 90 sn ya da uyanana kadar uykuyu yeniden kapatmaz.
 - "Monitör yokken de" açıkken isteğe bağlı süre (5–120 dk, varsayılan hiç): kapak monitörsüz o kadar kapalı kalırsa Mac uyutulur. Çantada iş sürsün isteyen "Hiç uyuma"da bırakır.
+
+## Menü çubuğu: hızlı işlemler
+
+Sağ tık menüsü kaldırıldı; simgenin üzerine gelince (0,18 sn bekleme) altında odak almayan bir panel açılır (`QuickActions.swift`, `.nonactivatingPanel`, `.popUpMenu` düzeyi). Sağ tık da aynı paneli açar, sol tık sahneyi. Panelin kapanması için imleç simgeden ve panelden 0,35 sn uzak kalmalı; ikisinin arasındaki boşluk birleşik alan sayılır. Odak almayan pencerede ilk tık düğmeye gitsin diye `acceptsFirstMouse`. Uyku anahtarları paneli kapatmaz, yerinde yenilenir; düzen silme iki tık ister.

@@ -55,6 +55,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private let fullScreenDock = FullScreenDockController()
     private let edgeGuard = FullScreenEdgeGuard()
     private let clamshell = ClamshellSleep()
+    private let quickActions = QuickActionsPanel()
     /// Bu tarihe kadar başka uygulamanın öne gelmesi kaplamayı kapatmaz: pencere kapatırken
     /// uygulama bir an öne alınabiliyor, kullanıcı buradan ayrılmak istemedi.
     private var ignoreActivationUntil = Date.distantPast
@@ -377,25 +378,26 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Berth")
-        // Sol tık sahneyi açar, sağ tık menüyü: menü kalıcı atanırsa sol tık da menü açar.
+        // Sol tık sahneyi açar; üzerine gelince (ya da sağ tıkla) hızlı işlemler paneli açılır.
         item.button?.target = self
         item.button?.action = #selector(statusItemClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
+        if let button = item.button {
+            quickActions.content = { [weak self] in self?.quickActionsContent() ?? QuickActionsPanel.Content(layouts: [], clamshellEnabled: false, clamshellHolding: false, clamshellWithoutDisplay: false, missingScreenRecording: false, missingAccessibility: false) }
+            quickActions.perform = { [weak self] action in self?.performQuickAction(action) }
+            quickActions.attach(to: button)
+        }
     }
 
     @objc private func statusItemClicked() {
         let event = NSApp.currentEvent
-        let wantsMenu = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
-        guard wantsMenu, let statusItem else {
-            toggle()
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            quickActions.show()
             return
         }
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
+        quickActions.hide()
+        toggle()
     }
 
     private func installObservers() {
@@ -1117,81 +1119,47 @@ extension AppController {
 }
 #endif
 
-// MARK: - Menü çubuğu menüsü
+// MARK: - Menü çubuğu: hızlı işlemler
 
-extension AppController: NSMenuDelegate {
-    /// Menü her açılışta yeniden kurulur: izin durumu güncel olsun.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-
-        let openItem = NSMenuItem(title: tx("Aç (\(settings.shortcut.display))", "Open (\(settings.shortcut.display))"), action: #selector(toggleFromMenu), keyEquivalent: "")
-        openItem.target = self
-        menu.addItem(openItem)
-
-        let settingsItem = NSMenuItem(title: tx("Ayarlar…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-        menu.addItem(.separator())
-
-        // Çalışma düzenleri
-        let saveItem = NSMenuItem(title: tx("Çalışma düzenini kaydet…", "Save Workspace Layout…"), action: #selector(saveLayoutFromMenu), keyEquivalent: "")
-        saveItem.target = self
-        menu.addItem(saveItem)
-        if !layoutStore.layouts.isEmpty {
-            let restoreMenu = NSMenu()
-            let deleteMenu = NSMenu()
-            for layout in layoutStore.layouts {
-                let restore = NSMenuItem(title: layout.name, action: #selector(restoreLayoutFromMenu(_:)), keyEquivalent: "")
-                restore.target = self
-                restore.representedObject = layout.name
-                restore.toolTip = tx("\(layout.windows.count) pencere, \(layout.savedAt.formatted(date: .abbreviated, time: .shortened))", "\(layout.windows.count) windows, \(layout.savedAt.formatted(date: .abbreviated, time: .shortened))")
-                restoreMenu.addItem(restore)
-                let delete = NSMenuItem(title: layout.name, action: #selector(deleteLayoutFromMenu(_:)), keyEquivalent: "")
-                delete.target = self
-                delete.representedObject = layout.name
-                deleteMenu.addItem(delete)
-            }
-            let restoreItem = NSMenuItem(title: tx("Çalışma düzenini yükle", "Restore Workspace Layout"), action: nil, keyEquivalent: "")
-            restoreItem.submenu = restoreMenu
-            menu.addItem(restoreItem)
-            let deleteItem = NSMenuItem(title: tx("Çalışma düzenini sil", "Delete Workspace Layout"), action: nil, keyEquivalent: "")
-            deleteItem.submenu = deleteMenu
-            menu.addItem(deleteItem)
-        }
-        menu.addItem(.separator())
-
-        if settings.windowPreviewsEnabled, !Permissions.screenRecording {
-            let item = NSMenuItem(title: tx("Ekran Kaydı iznini ver…", "Grant Screen Recording Access…"), action: #selector(openScreenRecording), keyEquivalent: "")
-            item.target = self
-            menu.addItem(item)
-        }
-        if !Permissions.accessibility {
-            let item = NSMenuItem(title: tx("Erişilebilirlik iznini ver…", "Grant Accessibility Access…"), action: #selector(openAccessibility), keyEquivalent: "")
-            item.target = self
-            menu.addItem(item)
-        }
-        if (settings.windowPreviewsEnabled && !Permissions.screenRecording) || !Permissions.accessibility {
-            menu.addItem(.separator())
-        }
-
-        if settings.clamshellSleepEnabled {
-            let sleepItem = NSMenuItem(title: tx("Şimdi uyut", "Sleep Now"), action: #selector(sleepNowFromMenu), keyEquivalent: "")
-            sleepItem.target = self
-            menu.addItem(sleepItem)
-            menu.addItem(.separator())
-        }
-        let quit = NSMenuItem(title: tx("Berth'ten Çık", "Quit Berth"), action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
+extension AppController {
+    /// Hızlı işlemler panelinin içeriği: her açılışta güncel durum.
+    func quickActionsContent() -> QuickActionsPanel.Content {
+        QuickActionsPanel.Content(
+            layouts: layoutStore.layouts.map {
+                QuickActionsPanel.Layout(name: $0.name, detail: tx("\($0.windows.count) pencere, \($0.savedAt.formatted(date: .abbreviated, time: .shortened))", "\($0.windows.count) windows, \($0.savedAt.formatted(date: .abbreviated, time: .shortened))"))
+            },
+            clamshellEnabled: settings.clamshellSleepEnabled,
+            clamshellHolding: settings.clamshellHolding,
+            clamshellWithoutDisplay: settings.clamshellWithoutDisplay,
+            missingScreenRecording: settings.windowPreviewsEnabled && !Permissions.screenRecording,
+            missingAccessibility: !Permissions.accessibility)
     }
 
-    @objc private func toggleFromMenu() { toggle() }
+    func performQuickAction(_ action: QuickActionsPanel.Action) {
+        switch action {
+        case .openScene: toggle()
+        case .settings: showSettings()
+        case .saveLayout: saveLayoutFromMenu()
+        case .restoreLayout(let name):
+            guard let layout = layoutStore.layouts.first(where: { $0.name == name }) else { return }
+            if isOpen { close(animated: false) }
+            Task { @MainActor [weak self] in await self?.restoreLayout(layout) }
+        case .deleteLayout(let name):
+            layoutStore.remove(named: name)
+            Toast.show(tx("\(name) silindi.", "\(name) deleted."))
+        case .sleepNow: clamshell.sleepNow(reason: "hızlı işlemlerden")
+        case .toggleClamshell: settings.clamshellSleepEnabled.toggle()
+        case .toggleClamshellWithoutDisplay: settings.clamshellWithoutDisplay.toggle()
+        case .screenRecording: Permissions.openScreenRecordingSettings()
+        case .accessibility: Permissions.openAccessibilitySettings()
+        case .quit: NSApp.terminate(nil)
+        }
+    }
 
+}
+
+extension AppController {
     /// Her düzenin kısayolu ayrı kimlikle kaydedilir (100'den başlar).
-    @objc private func sleepNowFromMenu() {
-        clamshell.sleepNow(reason: "Berth menüsünden")
-    }
-
     private func registerLayoutHotKeys() {
         layoutHotKeys = []
         for (index, layout) in layoutStore.layouts.enumerated() {
@@ -1217,28 +1185,13 @@ extension AppController: NSMenuDelegate {
         return free
     }
 
-    @objc private func saveLayoutFromMenu() {
+    func saveLayoutFromMenu() {
         if isOpen { close(animated: false) }
         askAndSaveLayout(store: layoutStore)
     }
 
-    @objc private func restoreLayoutFromMenu(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String,
-              let layout = layoutStore.layouts.first(where: { $0.name == name }) else { return }
-        if isOpen { close(animated: false) }
-        Task { @MainActor [weak self] in await self?.restoreLayout(layout) }
-    }
-
-    @objc private func deleteLayoutFromMenu(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String else { return }
-        layoutStore.remove(named: name)
-        Toast.show(tx("\(name) silindi.", "\(name) deleted."))
-    }
-    @objc fileprivate func showSettings() {
+    @objc func showSettings() {
         close(animated: false)
         settingsWindow.show()
     }
-    @objc private func openScreenRecording() { Permissions.openScreenRecordingSettings() }
-    @objc private func openAccessibility() { Permissions.openAccessibilitySettings() }
-    @objc private func quit() { NSApp.terminate(nil) }
 }
