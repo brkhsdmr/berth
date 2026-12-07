@@ -7,6 +7,8 @@ import ServiceManagement
 /// `BerthSleepHelper` ile aynı olmalı (NSXPC seçici adlarıyla eşleşir).
 @objc protocol SleepHelperProtocol {
     func setSleepDisabled(_ disabled: Bool, reply: @escaping (Bool) -> Void)
+    /// Bu bağlantının tuttuğu uykuyu bırakır ve Mac'i hemen uyutur.
+    func sleepNow(reply: @escaping (Bool) -> Void)
 }
 
 /// Pildeyken kapak kapalı ve harici monitör bağlıyken Mac'in uyumaması (isteğe bağlı).
@@ -44,6 +46,12 @@ final class ClamshellSleep {
     private let service = SMAppService.daemon(plistName: helperPlist)
     private var enabled = false
     private var withoutDisplay = false
+    /// Monitörsüz kapak kapalı kalınca kaç dakika sonra uyutulsun (0: hiç).
+    private var lidTimeout = 0
+    private var lidClosedSince: Date?
+    private var lidTimer: Timer?
+    /// "Şimdi uyut"tan sonra, uyanana kadar uyku yeniden kapatılmaz.
+    private var suspendedUntil: Date?
     private var lidNotify: IONotificationPortRef?
     private var lidObject: io_object_t = 0
     private var connection: NSXPCConnection?
@@ -54,12 +62,13 @@ final class ClamshellSleep {
     /// yapılmışsa monitör yokken açık kalmasın.
     private var normalized = false
 
-    func configure(enabled: Bool, withoutDisplay: Bool) {
-        if enabled != self.enabled || withoutDisplay != self.withoutDisplay {
-            SleepLog.write("Ayar: \(enabled ? "açık" : "kapalı"), monitörsüz: \(withoutDisplay ? "evet" : "hayır")")
+    func configure(enabled: Bool, withoutDisplay: Bool, lidTimeoutMinutes: Int) {
+        if enabled != self.enabled || withoutDisplay != self.withoutDisplay || lidTimeoutMinutes != lidTimeout {
+            SleepLog.write("Ayar: \(enabled ? "açık" : "kapalı"), monitörsüz: \(withoutDisplay ? "evet" : "hayır"), monitörsüz kapak süresi: \(lidTimeoutMinutes == 0 ? "yok" : "\(lidTimeoutMinutes) dk")")
         }
         self.enabled = enabled
         self.withoutDisplay = withoutDisplay
+        self.lidTimeout = lidTimeoutMinutes
         if enabled {
             register()
             start()
@@ -79,6 +88,45 @@ final class ClamshellSleep {
         connection?.invalidate()
         connection = nil
         stop()
+    }
+
+    /// Uyku kapalıyken Apple menüsündeki Uyu çalışmıyor; Berth menüsünden ya da süre dolunca bu kullanılır.
+    func sleepNow(reason: String) {
+        SleepLog.write("Uyutuluyor: \(reason) (\(Self.situation()))")
+        suspendedUntil = Date().addingTimeInterval(90)
+        lidClosedSince = nil
+        lidTimer?.invalidate()
+        lidTimer = nil
+        guard helperState == .enabled || service.status == .enabled else {
+            Self.fallbackSleep()
+            return
+        }
+        let connection = self.connection ?? makeConnection()
+        let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+            DispatchQueue.main.async {
+                SleepLog.write("Yardımcıya ulaşılamadı, pmset sleepnow deneniyor: \(error.localizedDescription)")
+                ClamshellSleep.fallbackSleep()
+            }
+        } as? SleepHelperProtocol
+        proxy?.sleepNow { [weak self] ok in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.isHolding = false
+                    if !ok {
+                        SleepLog.write("Yardımcı uyutamadı, pmset sleepnow deneniyor")
+                        ClamshellSleep.fallbackSleep()
+                    }
+                }
+            }
+        }
+    }
+
+    /// Uyku açıksa (kimse tutmuyorsa) kullanıcı yetkisiyle de uyutulabilir.
+    nonisolated static func fallbackSleep() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = ["sleepnow"]
+        try? process.run()
     }
 
     /// İzin verilmediyse Sistem Ayarları > Giriş Öğeleri açılır.
@@ -116,6 +164,8 @@ final class ClamshellSleep {
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 SleepLog.write("Uyandı (\(Self.situation()))")
+                self?.suspendedUntil = nil
+                self?.lidClosedSince = nil
                 self?.evaluate()
             }
         })
@@ -183,8 +233,39 @@ final class ClamshellSleep {
     }
 
     private func evaluate() {
-        let want = enabled && (withoutDisplay || Self.externalDisplayConnected()) && Self.powerAllows()
+        let display = Self.externalDisplayConnected()
+        if let until = suspendedUntil, until < Date() { suspendedUntil = nil }
+        let want = enabled && suspendedUntil == nil && (withoutDisplay || display) && Self.powerAllows()
+        checkLidTimeout(display: display)
         if want != isHolding || (want && connection == nil) || (enabled && !normalized) { send(want) }
+    }
+
+    /// Monitörsüz kapak kapalı kalma süresi: çantadaki Mac uyanık kalmasın (isteğe bağlı).
+    private func checkLidTimeout(display: Bool) {
+        guard enabled, withoutDisplay, lidTimeout > 0, suspendedUntil == nil, !display, Self.lidClosed() else {
+            lidClosedSince = nil
+            lidTimer?.invalidate()
+            lidTimer = nil
+            return
+        }
+        let since = lidClosedSince ?? Date()
+        if lidClosedSince == nil {
+            lidClosedSince = since
+            SleepLog.write("Monitörsüz kapak kapalı: \(lidTimeout) dk sonra uyutulacak")
+        }
+        let remaining = since.addingTimeInterval(TimeInterval(lidTimeout * 60)).timeIntervalSinceNow
+        if remaining <= 0 {
+            sleepNow(reason: "monitörsüz kapak \(lidTimeout) dk kapalı kaldı")
+            return
+        }
+        if lidTimer == nil {
+            lidTimer = Timer.scheduledTimer(withTimeInterval: remaining + 1, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.lidTimer = nil
+                    self?.evaluate()
+                }
+            }
+        }
     }
 
     private func send(_ disabled: Bool) {

@@ -165,10 +165,11 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onClamshellSleepChange = { [weak self] enabled in
             guard let self else { return }
-            self.clamshell.configure(enabled: enabled, withoutDisplay: self.settings.clamshellWithoutDisplay)
+            self.clamshell.configure(enabled: enabled, withoutDisplay: self.settings.clamshellWithoutDisplay, lidTimeoutMinutes: self.settings.clamshellLidTimeout)
         }
         settings.onClamshellApproval = { [weak self] in self?.clamshell.openApproval() }
-        clamshell.configure(enabled: settings.clamshellSleepEnabled, withoutDisplay: settings.clamshellWithoutDisplay)
+        settings.onClamshellSleepNow = { [weak self] in self?.clamshell.sleepNow(reason: "ayarlardan") }
+        clamshell.configure(enabled: settings.clamshellSleepEnabled, withoutDisplay: settings.clamshellWithoutDisplay, lidTimeoutMinutes: settings.clamshellLidTimeout)
         configureEdgeGuard()
         trackpadGesture.onAction = { [weak self] action in
             guard let self, !self.isOpen else { return }
@@ -1173,6 +1174,12 @@ extension AppController: NSMenuDelegate {
             menu.addItem(.separator())
         }
 
+        if settings.clamshellSleepEnabled {
+            let sleepItem = NSMenuItem(title: tx("Şimdi uyut", "Sleep Now"), action: #selector(sleepNowFromMenu), keyEquivalent: "")
+            sleepItem.target = self
+            menu.addItem(sleepItem)
+            menu.addItem(.separator())
+        }
         let quit = NSMenuItem(title: tx("Berth'ten Çık", "Quit Berth"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -1181,6 +1188,10 @@ extension AppController: NSMenuDelegate {
     @objc private func toggleFromMenu() { toggle() }
 
     /// Her düzenin kısayolu ayrı kimlikle kaydedilir (100'den başlar).
+    @objc private func sleepNowFromMenu() {
+        clamshell.sleepNow(reason: "Berth menüsünden")
+    }
+
     private func registerLayoutHotKeys() {
         layoutHotKeys = []
         for (index, layout) in layoutStore.layouts.enumerated() {

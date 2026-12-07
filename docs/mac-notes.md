@@ -167,3 +167,5 @@ macOS kapak kapalı çalışmaya yalnızca adaptör takılıyken izin veriyor; p
 - Berth uykuyu monitör bağlıyken (ya da "monitör yokken de" ayarı açıksa) ve adaptörde ya da pil %10'un üstündeyken kapalı tutar. Adaptörde de tutulur: kapak kapalıyken adaptör çekilince macOS hemen uyutuyor.
 - Kapak kapalıyken `disablesleep` 0'a dönünce Mac hemen uyumadı (yalnızca kapanma anında karar veriliyor gibi); buna güvenilmez.
 - Olaylar `~/Library/Logs/Berth/sleep.log`'a yazılır (release'te de): kapak (IOPMrootDomain `kIOPMMessageClamshellStateChange`, `AppleClamshellState`), uyku/uyanma, ekranlar, tutma değişiklikleri. "UYKUYA GİRİYOR … Berth tutuyor: evet" satırı yöntemin işe yaramadığı anı gösterir.
+- Uyku kapalıyken Apple menüsündeki Uyu reddediliyor ve Berth'e bir bildirim gelmiyor. Bu yüzden Berth menüsünde (ve ayarlarda) "Şimdi uyut" var: yardımcı bağlantının tutuşunu bırakır, `IOPMSleepSystem` çağırır (olmazsa `pmset sleepnow`). Berth 90 sn ya da uyanana kadar uykuyu yeniden kapatmaz.
+- "Monitör yokken de" açıkken isteğe bağlı süre (5–120 dk, varsayılan hiç): kapak monitörsüz o kadar kapalı kalırsa Mac uyutulur. Çantada iş sürsün isteyen "Hiç uyuma"da bırakır.

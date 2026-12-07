@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.pwr_mgt
 import Security
 
 /// Berth'ün uyku yardımcısı: root olarak launchd ile çalışır (`SMAppService.daemon`) ve tek bir iş
@@ -14,6 +15,8 @@ import Security
 /// Berth'teki `SleepHelperProtocol` ile aynı olmalı (NSXPC seçici adlarıyla eşleşir).
 @objc protocol SleepHelperProtocol {
     func setSleepDisabled(_ disabled: Bool, reply: @escaping (Bool) -> Void)
+    /// Bu bağlantının tuttuğu uykuyu bırakır ve Mac'i hemen uyutur.
+    func sleepNow(reply: @escaping (Bool) -> Void)
 }
 
 final class Helper: NSObject, NSXPCListenerDelegate, SleepHelperProtocol {
@@ -33,6 +36,16 @@ final class Helper: NSObject, NSXPCListenerDelegate, SleepHelperProtocol {
     }
 
     func setSleepDisabled(_ disabled: Bool, reply: @escaping (Bool) -> Void) { reply(false) }
+    func sleepNow(reply: @escaping (Bool) -> Void) { reply(false) }
+
+    /// "Şimdi uyut": uyku kapalıyken Apple menüsündeki Uyu reddediliyor, bu yüzden önce açılır.
+    fileprivate func sleepNow(_ session: Session) -> Bool {
+        _ = update(session, disabled: false)
+        let port = IOPMFindPowerManagement(kIOMainPortDefault)
+        guard port != 0 else { return false }
+        defer { IOServiceClose(port) }
+        return IOPMSleepSystem(port) == kIOReturnSuccess
+    }
 
     fileprivate func update(_ session: Session, disabled: Bool) -> Bool {
         queue.sync {
@@ -101,6 +114,10 @@ final class Session: NSObject, SleepHelperProtocol {
 
     func setSleepDisabled(_ disabled: Bool, reply: @escaping (Bool) -> Void) {
         reply(helper?.update(self, disabled: disabled) ?? false)
+    }
+
+    func sleepNow(reply: @escaping (Bool) -> Void) {
+        reply(helper?.sleepNow(self) ?? false)
     }
 }
 
