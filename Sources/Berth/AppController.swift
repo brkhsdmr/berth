@@ -54,6 +54,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private lazy var dockPreview = DockPreviewController(thumbnails: thumbnails)
     private let fullScreenDock = FullScreenDockController()
     private let edgeGuard = FullScreenEdgeGuard()
+    private let clamshell = ClamshellSleep()
     /// Bu tarihe kadar başka uygulamanın öne gelmesi kaplamayı kapatmaz: pencere kapatırken
     /// uygulama bir an öne alınabiliyor, kullanıcı buradan ayrılmak istemedi.
     private var ignoreActivationUntil = Date.distantPast
@@ -92,6 +93,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         DockAutoHide.release()
         mouseTuner.shutdown()
         remoteKeyboard.shutdown()
+        clamshell.shutdown()
         scrollWheel.shutdown()
     }
 
@@ -157,6 +159,16 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         if settings.fullScreenDockEnabled { fullScreenDock.start() }
         settings.onWindowsAppEdgesChange = { [weak self] in self?.configureEdgeGuard() }
+        clamshell.onStateChange = { [weak self] state, holding in
+            self?.settings.clamshellHelperState = state
+            self?.settings.clamshellHolding = holding
+        }
+        settings.onClamshellSleepChange = { [weak self] enabled in
+            guard let self else { return }
+            self.clamshell.configure(enabled: enabled, withoutDisplay: self.settings.clamshellWithoutDisplay)
+        }
+        settings.onClamshellApproval = { [weak self] in self?.clamshell.openApproval() }
+        clamshell.configure(enabled: settings.clamshellSleepEnabled, withoutDisplay: settings.clamshellWithoutDisplay)
         configureEdgeGuard()
         trackpadGesture.onAction = { [weak self] action in
             guard let self, !self.isOpen else { return }

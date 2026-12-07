@@ -24,6 +24,8 @@ final class AppSettings: ObservableObject {
         static let fullScreenDock = "fullScreenDockEnabled"
         static let fullScreenDockInWindowsApp = "fullScreenDockInWindowsApp"
         static let fullScreenMenuBarInWindowsApp = "fullScreenMenuBarInWindowsApp"
+        static let clamshellSleep = "clamshellSleepEnabled"
+        static let clamshellWithoutDisplay = "clamshellSleepWithoutDisplay"
         static let keepDockOpen = "keepDockOpenDuringPreview"
         static let windowPreviews = "windowPreviewsEnabled"
         static let otherAppsScroll = "otherAppsScrollEnabled"
@@ -209,6 +211,25 @@ final class AppSettings: ObservableObject {
     }
     var onWindowsAppEdgesChange: (() -> Void)?
 
+    /// Pildeyken kapak kapalı ve harici monitör bağlıyken Mac uyumasın (`ClamshellSleep`).
+    @Published var clamshellSleepEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(clamshellSleepEnabled, forKey: Key.clamshellSleep)
+            onClamshellSleepChange?(clamshellSleepEnabled)
+        }
+    }
+    /// Monitör bağlı değilken de uyunmasın (kapak kapalıyken de, boşta kalınca da).
+    @Published var clamshellWithoutDisplay: Bool {
+        didSet {
+            UserDefaults.standard.set(clamshellWithoutDisplay, forKey: Key.clamshellWithoutDisplay)
+            onClamshellSleepChange?(clamshellSleepEnabled)
+        }
+    }
+    var onClamshellSleepChange: ((Bool) -> Void)?
+    var onClamshellApproval: (() -> Void)?
+    @Published var clamshellHelperState: ClamshellSleep.HelperState = .notRegistered
+    @Published var clamshellHolding = false
+
     /// Dock otomatik gizliyken önizleme açık kaldıkça Dock gizlenmez.
     @Published var keepDockOpenDuringPreview: Bool {
         didSet { UserDefaults.standard.set(keepDockOpenDuringPreview, forKey: Key.keepDockOpen) }
@@ -285,6 +306,8 @@ final class AppSettings: ObservableObject {
         fullScreenDockEnabled = defaults.object(forKey: Key.fullScreenDock) as? Bool ?? true
         fullScreenDockInWindowsApp = defaults.object(forKey: Key.fullScreenDockInWindowsApp) as? Bool ?? false
         fullScreenMenuBarInWindowsApp = defaults.object(forKey: Key.fullScreenMenuBarInWindowsApp) as? Bool ?? false
+        clamshellSleepEnabled = defaults.object(forKey: Key.clamshellSleep) as? Bool ?? false
+        clamshellWithoutDisplay = defaults.object(forKey: Key.clamshellWithoutDisplay) as? Bool ?? false
         keepDockOpenDuringPreview = defaults.object(forKey: Key.keepDockOpen) as? Bool ?? true
         otherAppsScrollEnabled = defaults.object(forKey: Key.otherAppsScroll) as? Bool ?? false
         // Eski açık/kapalı ayarı: kapalıysa kapalı kalır.
@@ -968,6 +991,36 @@ private struct UsageTab: View {
                 Text(tx("Kapalıyken imleç üst kenara değince macOS'un menü çubuğu ve Windows App'in başlığı inmez; imleç üst kenardan birkaç nokta aşağıda tutulur. Köşeler serbesttir, sıcak köşe çalışır. Menü çubuğuna ihtiyaç olursa Windows App'i tam ekrandan çıkarmak yeter.", "When off, the macOS menu bar and Windows App's title don't slide down when the pointer reaches the top edge; the pointer is kept a few points below it. Corners stay free, so hot corners still work. If you need the menu bar, take Windows App out of full screen."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(tx("Monitör bağlıyken kapak kapansa da uyuma", "Stay awake with the lid closed while a display is connected"), isOn: $settings.clamshellSleepEnabled)
+                if settings.clamshellSleepEnabled {
+                    Toggle(tx("Monitör bağlı değilken de uyuma", "Stay awake without a display too"), isOn: $settings.clamshellWithoutDisplay)
+                    switch settings.clamshellHelperState {
+                    case .enabled:
+                        Label(settings.clamshellHolding
+                              ? tx("Etkin: Mac uyumuyor.", "Active: the Mac stays awake.")
+                              : tx("Hazır: harici monitör bağlanınca etkinleşir.", "Ready: turns on when a display is connected."),
+                              systemImage: settings.clamshellHolding ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(settings.clamshellHolding ? .green : .secondary)
+                    case .requiresApproval, .notRegistered:
+                        HStack {
+                            Text(tx("Berth'ün uyku yardımcısına Giriş Öğeleri'nde izin verin (bir kez).", "Allow Berth's sleep helper in Login Items (once)."))
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button(tx("İzin ver", "Allow")) { settings.onClamshellApproval?() }
+                        }
+                    case .unavailable:
+                        Text(tx("Uyku yardımcısı bulunamadı; Berth'ü yeniden kurun.", "The sleep helper wasn't found; reinstall Berth."))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Text(tx("macOS kapak kapalı çalışmaya yalnızca şarj takılıyken izin veriyor; pildeyken kapak kapanınca Mac uyuyor, monitör kararıyor. Açıkken harici monitör bağlı olduğu sürece Mac uyumaz: kapak kapanınca dahili ekran söner, monitör çalışır. Monitör çıkarılınca, pil %10'un altına düşünce ya da Berth kapanınca uyku hemen geri gelir. Monitör bağlıyken Mac kendiliğinden ya da Apple menüsünden uyumaz; ekran yine kararır. “Monitör bağlı değilken de” açıksa Mac monitör olmadan da, kapak kapalıyken de uyumaz; çantaya koymadan önce Apple menüsünden uyutamazsınız, Berth'ü kapatın ya da bu ayarı kapatın. Yönetici yetkisi gerektirdiği için küçük bir yardımcı kullanılır. Olaylar ~/Library/Logs/Berth/sleep.log dosyasına yazılır.",
+                        "macOS only lets a Mac run with the lid closed while it's charging; on battery, closing the lid puts it to sleep and the display goes dark. When this is on, the Mac doesn't sleep while a display is connected: closing the lid turns off the built-in screen and the display keeps working. Sleep comes back as soon as the display is unplugged, the battery drops below 10% or Berth quits. While a display is connected the Mac doesn't sleep on its own or from the Apple menu; the screen still turns off. With “without a display too” on, the Mac doesn't sleep without a display either, even with the lid closed; before putting it in a bag, quit Berth or turn this off, since the Apple menu can't put it to sleep. It needs administrator rights, so a small helper does it. Events are written to ~/Library/Logs/Berth/sleep.log."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text(tx("Kapak ve uyku", "Lid and sleep"))
             }
             Section(tx("Başlangıç", "Startup")) {
                 Toggle(tx("Oturum açıldığında başlat", "Open at login"), isOn: Binding(

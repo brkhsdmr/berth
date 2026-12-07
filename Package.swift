@@ -15,6 +15,8 @@ let package = Package(
             dependencies: ["BerthCore"],
             path: "Sources/Berth"
         ),
+        // Uyku yardımcısı: root olarak launchd ile çalışır, yalnızca `pmset disablesleep` yazar.
+        .executableTarget(name: "BerthSleepHelper", path: "Sources/BerthSleepHelper"),
         .testTarget(
             name: "BerthCoreTests",
             dependencies: ["BerthCore"],
