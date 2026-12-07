@@ -99,9 +99,44 @@ enum KeyboardModifiers {
         return result
     }
 
+    /// Berth'ün kendi ayarı: hangi harici klavyelerde üst sıradaki medya tuşları fn'siz çalışır
+    /// (`MediaKeys`), ve Windows App öndeyken de öyle kalsın mı. macOS'ta karşılığı yok.
+    enum Media {
+        static let changed = Notification.Name("io.github.brkhsdmr.berth.mediaKeysChanged")
+        private static let keyboardsKey = "mediaKeyKeyboards"
+        private static let remoteKey = "mediaKeysInWindowsApp"
+
+        static func isEnabled(_ keyboard: Keyboard) -> Bool {
+            (UserDefaults.standard.stringArray(forKey: keyboardsKey) ?? []).contains(keyboard.id)
+        }
+
+        static func setEnabled(_ on: Bool, for keyboard: Keyboard) {
+            var ids = Set(UserDefaults.standard.stringArray(forKey: keyboardsKey) ?? [])
+            if on { ids.insert(keyboard.id) } else { ids.remove(keyboard.id) }
+            UserDefaults.standard.set(ids.sorted(), forKey: keyboardsKey)
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+
+        /// Saptanmış kapalı: Windows'ta F5 (sorgu çalıştır, yenile) gibi tuşlar fn'siz F tuşu kalsın.
+        static var inWindowsApp: Bool {
+            get { UserDefaults.standard.bool(forKey: remoteKey) }
+            set {
+                UserDefaults.standard.set(newValue, forKey: remoteKey)
+                NotificationCenter.default.post(name: changed, object: nil)
+            }
+        }
+
+        static func pairs(for keyboard: Keyboard, remote: Bool) -> Set<ModifierPair> {
+            guard !keyboard.builtIn, isEnabled(keyboard), !remote || inWindowsApp else { return [] }
+            return MediaKeys.swapPairs(vendor: keyboard.vendor, product: keyboard.product)
+        }
+    }
+
     /// Yalnızca klavye servisine uygular, macOS'un ayarına dokunmaz (Windows App öndeyken geçici).
+    /// Harici klavyede medya tuşu çiftleri de aynı `UserKeyMapping`'e eklenir; `remote` Windows
+    /// App öndeyken uygulandığını söyler.
     @discardableResult
-    static func apply(_ pairs: Set<ModifierPair>, to keyboard: Keyboard) -> Bool {
+    static func apply(_ pairs: Set<ModifierPair>, to keyboard: Keyboard, remote: Bool = false) -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
         let matching = keyboard.builtIn
@@ -109,7 +144,8 @@ enum KeyboardModifiers {
             : ModifierPreset.matchingJSON(vendor: keyboard.vendor, product: keyboard.product)
         let properties = keyboard.builtIn
             ? ModifierPreset.propertyJSON(pairs)
-            : ModifierPreset.externalPropertyJSON(ModifierPreset.userKeyMapping(desired: pairs, active: activeSystemMapping(for: keyboard)))
+            : ModifierPreset.externalPropertyJSON(ModifierPreset.userKeyMapping(desired: pairs, active: activeSystemMapping(for: keyboard))
+                .union(Media.pairs(for: keyboard, remote: remote)))
         process.arguments = ["property", "--matching", matching, "--set", properties]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -166,10 +202,18 @@ final class RemoteKeyboardMapping {
             }
             return
         }
-        let remoteInFront = enabled && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.windowsAppID
+        let remoteInFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.windowsAppID
         if remoteInFront, lifted.isEmpty {
-            lifted = KeyboardModifiers.connected().filter { !$0.builtIn && !KeyboardModifiers.mapping(for: $0).isEmpty }
-            for keyboard in lifted { KeyboardModifiers.apply([], to: keyboard) }
+            // Niteleme eşlemesi ayar açıksa, medya tuşları kendi ayarı kapalıysa kalkar.
+            lifted = KeyboardModifiers.connected().filter { keyboard in
+                guard !keyboard.builtIn else { return false }
+                let modifiers = enabled && !KeyboardModifiers.mapping(for: keyboard).isEmpty
+                let media = KeyboardModifiers.Media.isEnabled(keyboard) && !KeyboardModifiers.Media.inWindowsApp
+                return modifiers || media
+            }
+            for keyboard in lifted {
+                KeyboardModifiers.apply(enabled ? [] : KeyboardModifiers.mapping(for: keyboard), to: keyboard, remote: true)
+            }
             if !lifted.isEmpty { DockTrace.log("klavye eslemesi kaldirildi: \(lifted.map(\.name))") }
         } else if !remoteInFront {
             restore()
@@ -187,7 +231,7 @@ final class RemoteKeyboardMapping {
         lifted = []
         for keyboard in KeyboardModifiers.connected() where !keyboard.builtIn {
             let pairs = KeyboardModifiers.mapping(for: keyboard)
-            if !pairs.isEmpty { KeyboardModifiers.apply(pairs, to: keyboard) }
+            if !pairs.isEmpty || KeyboardModifiers.Media.isEnabled(keyboard) { KeyboardModifiers.apply(pairs, to: keyboard) }
         }
         update()
     }
@@ -208,6 +252,15 @@ final class RemoteKeyboardMapping {
         })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reapplySoon() }
+        })
+        // Medya tuşu ayarı değişince: kapatılan klavyede de yazılsın diye hepsine yeniden uygulanır.
+        observers.append(NotificationCenter.default.addObserver(forName: KeyboardModifiers.Media.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                for keyboard in KeyboardModifiers.connected() where !keyboard.builtIn {
+                    KeyboardModifiers.apply(KeyboardModifiers.mapping(for: keyboard), to: keyboard)
+                }
+                self?.reapply()
+            }
         })
         guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
         notificationPort = port
@@ -230,6 +283,7 @@ final class RemoteKeyboardMapping {
     private func removeObservers() {
         let center = NSWorkspace.shared.notificationCenter
         observers.forEach(center.removeObserver)
+        observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         if matchIterator != 0 { IOObjectRelease(matchIterator); matchIterator = 0 }
         if let port = notificationPort { IONotificationPortDestroy(port); notificationPort = nil }

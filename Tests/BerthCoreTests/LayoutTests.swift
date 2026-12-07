@@ -966,3 +966,15 @@ final class MenuBarEdgeTests: XCTestCase {
         XCTAssertNil(MenuBarEdge.guarded(CGPoint(x: 900, y: 0), display: display, displays: [display, above]))
     }
 }
+
+final class MediaKeysTests: XCTestCase {
+    func testDesignerKeyboardSwapsMediaRow() {
+        let pairs = MediaKeys.swapPairs(vendor: 1118, product: 2098)
+        XCTAssertEqual(pairs.count, 8)
+        XCTAssertTrue(pairs.contains(ModifierPair(0x7_0000_003D, 0xC_0000_00E9)))  // F4 → ses aç
+        XCTAssertTrue(pairs.contains(ModifierPair(0xC_0000_00E9, 0x7_0000_003D)))  // fn+F4 → F4
+        XCTAssertFalse(pairs.contains { $0.source == 0x7_0000_003A })             // F1 dokunulmaz
+        XCTAssertFalse(pairs.contains { $0.source == 0x7_0000_003F })             // F6 dokunulmaz
+        XCTAssertTrue(MediaKeys.swapPairs(vendor: 1, product: 2).isEmpty)
+    }
+}

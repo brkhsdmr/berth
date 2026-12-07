@@ -99,6 +99,7 @@ macOS is tuned for Apple's own trackpad and keyboards. Many other mice and keybo
 
 - **Speed and acceleration for each mouse**, set separately, closer to how a mouse feels on Windows. Bluetooth LE mice (tested with Logitech M240 and Pebble M350s) ignore macOS's own speed and acceleration settings; for them Berth works out the acceleration itself.
 - **A wheel that keeps up.** Each notch scrolls a fixed distance with a short smooth glide, like on Windows, and a fast spin goes up to four times further, so you don't have to spin it again and again. The trackpad and Magic Mouse are unchanged.
+- **Media keys without fn** on supported keyboards (Microsoft Designer Compact Keyboard for now): volume and play/pause work straight away on the Mac, while in Windows App the F keys stay F keys (F5 in SQL Server Management Studio, for example).
 - **Windows keyboards with a Mac layout**, written to macOS's own Modifier Keys setting and applied to Bluetooth LE keyboards as well (tested with Microsoft Designer Compact Keyboard), where macOS only picks the setting up when the keyboard reconnects.
 - **Edge switching.** Push the pointer against the left or right edge of the screen to move one desktop over, a stand-in for the swipe a mouse doesn't have.
 

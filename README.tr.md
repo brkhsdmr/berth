@@ -99,6 +99,7 @@ macOS, Apple'ın kendi trackpad'i ve klavyelerine göre ayarlı. Birçok başka 
 
 - **Her farede hız ve ivme**, ayrı ayrı, farenin Windows'taki hissine yakın. Bluetooth LE fareler (Logitech M240 ve Pebble M350s ile denendi) macOS'un kendi hız ve ivme ayarlarını yok sayar; bunlarda ivmeyi Berth kendisi hesaplar.
 - **Yetişen bir tekerlek.** Her çentik Windows'taki gibi sabit bir mesafeyi kısa ve yumuşak bir kaymayla kaydırır; hızlı çevirince dört kata kadar uzağa gider, tekerleği tekrar tekrar çevirmen gerekmez. Trackpad ve Magic Mouse değişmez.
+- **fn'siz medya tuşları** desteklenen klavyelerde (şimdilik Microsoft Designer Compact Keyboard): Mac'te ses ve oynat/duraklat doğrudan çalışır, Windows App'te F tuşları F tuşu kalır (örneğin SQL Server Management Studio'da F5).
 - **Windows klavyesine Mac dizilimi.** macOS'un kendi Niteleme Tuşları ayarına yazılır ve Bluetooth LE klavyelere de uygulanır (Microsoft Designer Compact Keyboard ile denendi); macOS bu ayarı onlarda ancak klavye yeniden bağlanınca alıyor.
 - **Kenar geçişi.** İmleci ekranın sol ya da sağ kenarına dayayınca bir masaüstü o yana geçilir; farede olmayan kaydırma hareketinin yerini tutar.
 

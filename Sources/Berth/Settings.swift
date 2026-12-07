@@ -1055,6 +1055,8 @@ private struct EdgeHoldRecorder: View {
 private struct KeyboardSections: View {
     @State private var keyboards: [KeyboardModifiers.Keyboard] = []
     @State private var mappings: [String: Set<ModifierPair>] = [:]
+    @State private var media: Set<String> = []
+    @State private var mediaInWindowsApp = KeyboardModifiers.Media.inWindowsApp
 
     var body: some View {
         Section {
@@ -1084,6 +1086,33 @@ private struct KeyboardSections: View {
                                 "This keyboard has a different mapping in System Settings; turning this on replaces it."))
                             .font(.callout).foregroundStyle(.orange)
                     }
+                    if !keyboard.builtIn, MediaKeys.isSupported(vendor: keyboard.vendor, product: keyboard.product) {
+                        Toggle(isOn: Binding(get: { media.contains(keyboard.id) }, set: { on in
+                            KeyboardModifiers.Media.setEnabled(on, for: keyboard)
+                            reload()
+                        })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tx("Medya tuşları fn'siz", "Media keys without fn"))
+                                Text(tx("Tuşların üstündeki medya işlevleri (sessiz, ses azalt, ses aç, oynat/duraklat) fn'ye basmadan çalışır; F tuşu için fn ile basın. Diğer tuşlar değişmez.",
+                                        "The media functions printed on the keys (mute, volume down, volume up, play/pause) work without fn; hold fn for the F key. Other keys don't change."))
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.leading, 16)
+                    }
+                }
+            }
+            if keyboards.contains(where: { !$0.builtIn && media.contains($0.id) }) {
+                Toggle(isOn: Binding(get: { mediaInWindowsApp }, set: { on in
+                    KeyboardModifiers.Media.inWindowsApp = on
+                    mediaInWindowsApp = on
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tx("Windows App öndeyken de medya tuşları fn'siz", "Media keys without fn in Windows App too"))
+                        Text(tx("Kapalıyken uzak masaüstünde F tuşları fn'siz F tuşu olarak gider (SQL Server Management Studio'da F5 gibi); ses için fn ile basın.",
+                                "When off, F keys reach the remote desktop as F keys without fn (like F5 in SQL Server Management Studio); hold fn for volume."))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
             }
         } header: {
@@ -1105,6 +1134,7 @@ private struct KeyboardSections: View {
     private func reload() {
         keyboards = KeyboardModifiers.connected()
         mappings = Dictionary(uniqueKeysWithValues: keyboards.map { ($0.id, KeyboardModifiers.mapping(for: $0)) })
+        media = Set(keyboards.filter(KeyboardModifiers.Media.isEnabled).map(\.id))
     }
 }
 

@@ -98,3 +98,33 @@ public enum ModifierPreset {
         "{\"VendorID\":\(vendor),\"ProductID\":\(product),\"PrimaryUsagePage\":1,\"PrimaryUsage\":6}"
     }
 }
+
+/// Üst sıradaki tuşların fn katmanı. Apple dışı klavyeler fn'siz F tuşu, fn ile medya tuşu gönderir;
+/// macOS'un "F1, F2 … standart işlev tuşu" ayarı onlara etki etmez. Bu tablo ikisini yer değiştirir:
+/// fn'siz medya, fn ile F tuşu. Değerler klavyenin kendi fn katmanından ölçüldü; yalnızca medya
+/// tuşları çevrilir, gezinme tuşları (Home, End …) ve diğer F tuşları olduğu gibi kalır.
+public enum MediaKeys {
+    static let consumer: Int64 = 0xC_0000_0000
+    static func key(_ usage: Int64) -> Int64 { 0x7_0000_0000 | usage }
+
+    /// Bilinen klavyeler (üretici, ürün) → (F tuşu, fn ile gönderdiği tüketici kullanımı).
+    static let layers: [String: [(Int64, Int64)]] = [
+        // Microsoft Designer Compact Keyboard (2026-12-07 ölçüldü): F1'in fn katmanı yok, F2 sessiz,
+        // F3 ses azalt, F4 ses aç, F5 oynat/duraklat. F6 medya seçimi, sonrası gezinme: çevrilmez.
+        // İlk sürüm bir tuş kaymıştı (fn+F1 kod göndermediği için ilk kod F1 sanıldı).
+        "1118-2098": [(0x3B, 0xE2), (0x3C, 0xEA), (0x3D, 0xE9), (0x3E, 0xCD)],
+    ]
+
+    public static func isSupported(vendor: Int, product: Int) -> Bool { layers["\(vendor)-\(product)"] != nil }
+
+    /// `UserKeyMapping` çiftleri: F tuşu → medya, medya → F tuşu.
+    public static func swapPairs(vendor: Int, product: Int) -> Set<ModifierPair> {
+        guard let layer = layers["\(vendor)-\(product)"] else { return [] }
+        var pairs: Set<ModifierPair> = []
+        for (function, media) in layer {
+            pairs.insert(ModifierPair(key(function), consumer | media))
+            pairs.insert(ModifierPair(consumer | media, key(function)))
+        }
+        return pairs
+    }
+}
