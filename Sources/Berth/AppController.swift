@@ -65,6 +65,8 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private let scene = SceneView()
 
     private var hotKey: GlobalHotKey?
+    private var swapHotKey: GlobalHotKey?
+    private let swapSoloKey = SoloKeyTrigger()
     private var registeredShortcut: Shortcut?
     private var statusItem: NSStatusItem?
     private var observers: [NSObjectProtocol] = []
@@ -225,6 +227,19 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             self.scrollWheel.configure(enabled: self.settings.scrollWheelEnabled, lines: self.settings.scrollLines)
         }
         scrollWheel.configure(enabled: settings.scrollWheelEnabled, lines: settings.scrollLines)
+        settings.onSwapShortcutChange = { [weak self] shortcut in
+            guard let self else { return false }
+            return self.settings.swapShortcutEnabled ? self.registerSwap(shortcut) : true
+        }
+        settings.onSwapShortcutEnabledChange = { [weak self] enabled in
+            guard let self else { return }
+            if enabled { _ = self.registerSwap(self.settings.swapShortcut) } else { self.swapHotKey = nil }
+        }
+        if settings.swapShortcutEnabled { _ = registerSwap(settings.swapShortcut) }
+        swapSoloKey.action = { [weak self] in self?.swapSideWindows() }
+        swapSoloKey.isAllowed = { !Self.keyboardGrabberInFront }
+        settings.onSwapSoloKeyChange = { [weak self] key in self?.swapSoloKey.configure(key: key) }
+        swapSoloKey.configure(key: settings.swapSoloKey)
         settings.onShortcutChange = { [weak self] shortcut in
             guard let self else { return false }
             // Kısayol kapalıyken yalnızca kaydedilir; açılınca alınır.
@@ -357,6 +372,113 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
     }
 
+    /// Uzak masaüstü uygulaması öndeyse tuşlar ona aittir (ör. emoji tuşu Windows'ta çalışsın).
+    private static var keyboardGrabberInFront: Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(keyboardGrabbers.contains) ?? false
+    }
+
+    /// Uzak masaüstü öndeyken yer değiştirme kısayolu bırakılır, sonra geri alınır.
+    private func refreshSwapHotKey() {
+        let wanted = settings.swapShortcutEnabled && !Self.keyboardGrabberInFront
+        if wanted, swapHotKey == nil {
+            _ = registerSwap(settings.swapShortcut)
+        } else if !wanted, swapHotKey != nil {
+            swapHotKey = nil
+        }
+    }
+
+    /// Yer değiştirme kısayolu (kimlik 2); alınamazsa eskisi geri alınır.
+    private func registerSwap(_ shortcut: Shortcut) -> Bool {
+        let previous = swapHotKey == nil ? nil : settings.swapShortcut
+        if Self.keyboardGrabberInFront {
+            // Kaydedilir ama uzak masaüstünden çıkınca alınır.
+            swapHotKey = nil
+            return true
+        }
+        swapHotKey = nil
+        let make: (Shortcut) -> GlobalHotKey? = { [weak self] value in
+            GlobalHotKey(keyCode: value.keyCode, modifiers: value.carbonModifiers, id: 2) {
+                MainActor.assumeIsolated { self?.swapSideWindows() }
+            }
+        }
+        if let created = make(shortcut) {
+            swapHotKey = created
+            return true
+        }
+        if let previous { swapHotKey = make(previous) }
+        return false
+    }
+
+    /// Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; sola gelen öne alınır.
+    func swapSideWindows() {
+        guard Permissions.accessibility else {
+            Toast.show(tx("Yer değiştirmek için Erişilebilirlik izni gerekiyor.", "Swapping windows needs Accessibility access."))
+            return
+        }
+        if isOpen { close(animated: false) }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ownPID,
+              let focused = WindowActivator.focusedWindow(pid: app.processIdentifier)
+        else {
+            Toast.show(tx("Odakta bir pencere yok.", "No window is focused."))
+            return
+        }
+        let center = CGPoint(x: focused.frame.midX, y: focused.frame.midY)
+        guard let screen = NSScreen.screens.first(where: { CGDisplayBounds($0.displayID).contains(center) }) else { return }
+        let area = Self.cgVisibleFrame(screen)
+
+        // Önden arkaya ekrandaki sıradan pencereler; odaktaki pencere çıkarılır.
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var candidates: [(pid: pid_t, frame: CGRect)] = []
+        for entry in info {
+            guard entry[kCGWindowLayer as String] as? Int == 0,
+                  let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds)
+            else { continue }
+            if pid == app.processIdentifier, Self.sameFrame(frame, focused.frame) { continue }
+            candidates.append((pid, frame))
+        }
+        guard let index = SideSwap.partner(of: focused.frame, candidates: candidates.map(\.frame), workArea: area) else {
+            Toast.show(tx("Bu ekranda yan yana iki pencere bulunamadı.", "No two side-by-side windows on this screen."))
+            return
+        }
+        let other = candidates[index]
+        let otherWindows = WindowActivator.accessibleWindows(pid: other.pid)
+        guard let otherOrder = otherWindows.firstIndex(where: { Self.sameFrame($0.frame, other.frame) }) else {
+            Toast.show(tx("Öbür pencereye erişilemedi.", "Couldn't reach the other window."))
+            return
+        }
+        let otherTitle = otherWindows[otherOrder].title
+        let focusedOrder = WindowActivator.accessibleWindows(pid: app.processIdentifier)
+            .firstIndex(where: { Self.sameFrame($0.frame, focused.frame) }) ?? 0
+        let focusedPID = app.processIdentifier
+        let focusedGoesLeft = other.frame.midX < focused.frame.midX
+
+        Task { @MainActor in
+            do {
+                try await WindowActivator.placeWindow(pid: focusedPID, title: focused.title, frame: focused.frame, order: focusedOrder, to: other.frame)
+                try await WindowActivator.placeWindow(pid: other.pid, title: otherTitle, frame: other.frame, order: otherOrder, to: focused.frame)
+                // Önce sağdaki, sonra soldaki öne: sola gelen odakta kalır.
+                if focusedGoesLeft {
+                    try await WindowActivator.raiseWindow(pid: other.pid, title: otherTitle, frame: focused.frame, order: otherOrder)
+                    try await WindowActivator.raiseWindow(pid: focusedPID, title: focused.title, frame: other.frame, order: focusedOrder)
+                } else {
+                    try await WindowActivator.raiseWindow(pid: focusedPID, title: focused.title, frame: other.frame, order: focusedOrder)
+                    try await WindowActivator.raiseWindow(pid: other.pid, title: otherTitle, frame: focused.frame, order: otherOrder)
+                }
+            } catch {
+                let reason = (error as? WindowActionError)?.description ?? String(describing: error)
+                Toast.show(reason)
+            }
+        }
+    }
+
+    private static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3
+    }
+
     /// Eski kısayol önce bırakılır; yenisi alınamazsa eskisi geri alınır.
     private func register(_ shortcut: Shortcut) -> Bool {
         let previous = registeredShortcut
@@ -409,6 +531,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             if activated?.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.refreshSwapHotKey()
                 self.refreshRemoteDownCapture()
                 self.dockPreview.hide()
                 self.fullScreenDock.hide()
@@ -1138,6 +1261,7 @@ extension AppController {
     func performQuickAction(_ action: QuickActionsPanel.Action) {
         switch action {
         case .openScene: toggle()
+        case .swapWindows: swapSideWindows()
         case .settings: showSettings()
         case .saveLayout: saveLayoutFromMenu()
         case .restoreLayout(let name):

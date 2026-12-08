@@ -14,6 +14,8 @@ struct Shortcut: Codable, Equatable {
 
     /// V1 ⌥Space'i kullandığı sürece çakışmasın diye varsayılan ⌥⇧Space.
     static let standard = Shortcut(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(optionKey | shiftKey), display: "⌥⇧Space")
+    /// Yan yana iki pencerenin yerini değiştirir.
+    static let swapStandard = Shortcut(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | optionKey), display: "⌃⌥Space")
 }
 
 @MainActor
@@ -21,6 +23,9 @@ final class AppSettings: ObservableObject {
     private enum Key {
         static let dockPreviews = "dockPreviewsEnabled"
         static let shortcut = "shortcut"
+        static let swapShortcut = "swapShortcut"
+        static let swapShortcutEnabled = "swapShortcutEnabled"
+        static let swapSoloKey = "swapSoloKey"
         static let fullScreenDock = "fullScreenDockEnabled"
         static let fullScreenDockInWindowsApp = "fullScreenDockInWindowsApp"
         static let fullScreenMenuBarInWindowsApp = "fullScreenMenuBarInWindowsApp"
@@ -290,6 +295,23 @@ final class AppSettings: ObservableObject {
     }
 
     @Published private(set) var shortcut: Shortcut
+    @Published private(set) var swapShortcut: Shortcut
+    @Published var swapShortcutEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(swapShortcutEnabled, forKey: Key.swapShortcutEnabled)
+            onSwapShortcutEnabledChange?(swapShortcutEnabled)
+        }
+    }
+    /// Tek başına basılınca yer değiştiren değiştirici tuş (ör. sağ Option).
+    @Published var swapSoloKey: SoloModifierKey {
+        didSet {
+            UserDefaults.standard.set(swapSoloKey.rawValue, forKey: Key.swapSoloKey)
+            onSwapSoloKeyChange?(swapSoloKey)
+        }
+    }
+    var onSwapSoloKeyChange: ((SoloModifierKey) -> Void)?
+    var onSwapShortcutChange: ((Shortcut) -> Bool)?
+    var onSwapShortcutEnabledChange: ((Bool) -> Void)?
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published private(set) var launchAtLoginError: String?
 
@@ -366,6 +388,23 @@ final class AppSettings: ObservableObject {
         } else {
             shortcut = .standard
         }
+        if let data = defaults.data(forKey: Key.swapShortcut),
+           let saved = try? JSONDecoder().decode(Shortcut.self, from: data) {
+            swapShortcut = saved
+        } else {
+            swapShortcut = .swapStandard
+        }
+        swapShortcutEnabled = defaults.object(forKey: Key.swapShortcutEnabled) as? Bool ?? true
+        swapSoloKey = defaults.string(forKey: Key.swapSoloKey).flatMap(SoloModifierKey.init(rawValue:)) ?? .off
+    }
+
+    func setSwapShortcut(_ next: Shortcut) -> Bool {
+        guard onSwapShortcutChange?(next) ?? false else { return false }
+        swapShortcut = next
+        if let data = try? JSONEncoder().encode(next) {
+            UserDefaults.standard.set(data, forKey: Key.swapShortcut)
+        }
+        return true
     }
 
     func setShortcut(_ next: Shortcut) -> Bool {
@@ -666,6 +705,20 @@ private struct OpenTab: View {
                 Text(tx("Klavye", "Keyboard"))
             } footer: {
                 Text(tx("Aynı kısayol sahne açıkken kapatır. Menü çubuğu simgesine tıklamak da açar ya da kapatır.", "The same shortcut closes the scene when it's open. Clicking the menu bar icon also opens or closes it."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle(tx("Kısayolla yan yana pencerelerin yerini değiştir", "Swap side-by-side windows with a shortcut"), isOn: $settings.swapShortcutEnabled)
+                ShortcutRecorderRow(display: settings.swapShortcut.display) { settings.setSwapShortcut($0) }
+                    .disabled(!settings.swapShortcutEnabled)
+                Picker(tx("Tek tuşla", "Single key"), selection: $settings.swapSoloKey) {
+                    ForEach(SoloModifierKey.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+            } header: {
+                Text(tx("Yan yana pencereler", "Side-by-side windows"))
+            } footer: {
+                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The single key works when tapped on its own; typing characters with it doesn't trigger it. Both are off while Windows App is in front, so the keys go to Windows."))
                     .font(.callout).foregroundStyle(.secondary)
             }
 
@@ -1830,6 +1883,74 @@ private struct PermissionsTab: View {
             if !granted {
                 Button(tx("Sistem Ayarları'nı Aç", "Open System Settings"), action: open)
             }
+        }
+    }
+}
+
+/// Kısayol kaydedici satırı: "Değiştir"e basınca bir sonraki tuş bileşimi alınır, Esc vazgeçer.
+private struct ShortcutRecorderRow: View {
+    let display: String
+    let onSet: (Shortcut) -> Bool
+    @State private var recording = false
+    @State private var message: String?
+    @State private var monitor: Any?
+
+    var body: some View {
+        LabeledContent(tx("Kısayol", "Shortcut")) {
+            HStack(spacing: 8) {
+                Text(recording ? tx("Bir kısayola basın…", "Press a shortcut…") : display)
+                    .monospacedDigit()
+                    .foregroundStyle(recording ? .secondary : .primary)
+                Button(recording ? tx("Vazgeç", "Cancel") : tx("Değiştir", "Change")) { toggle() }
+            }
+        }
+        .onDisappear { stop() }
+        if let message {
+            Text(message).font(.callout).foregroundStyle(.red)
+        }
+    }
+
+    private func toggle() {
+        if recording { stop(); return }
+        message = nil
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            capture(event)
+            return nil
+        }
+    }
+
+    private func stop() {
+        recording = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func capture(_ event: NSEvent) {
+        if Int(event.keyCode) == kVK_Escape { stop(); return }
+        let flags = event.modifierFlags
+        let control = flags.contains(.control), option = flags.contains(.option)
+        let shift = flags.contains(.shift), command = flags.contains(.command)
+        guard ShortcutFormat.isAcceptable(control: control, option: option, shift: shift, command: command) else {
+            message = tx("Kısayolda ⌃, ⌥ ya da ⌘ tuşlarından biri olmalı.", "A shortcut needs ⌃, ⌥ or ⌘.")
+            return
+        }
+        var carbon = 0
+        if control { carbon |= controlKey }
+        if option { carbon |= optionKey }
+        if shift { carbon |= shiftKey }
+        if command { carbon |= cmdKey }
+        let key = Int(event.keyCode) == kVK_Space
+            ? "Space"
+            : (event.charactersIgnoringModifiers ?? "").uppercased(with: Locale(identifier: "tr_TR"))
+        let next = Shortcut(
+            keyCode: UInt32(event.keyCode),
+            carbonModifiers: UInt32(carbon),
+            display: ShortcutFormat.display(control: control, option: option, shift: shift, command: command, key: key)
+        )
+        stop()
+        if !onSet(next) {
+            message = tx("\(next.display) başka bir uygulamada kullanılıyor.", "\(next.display) is used by another app.")
         }
     }
 }

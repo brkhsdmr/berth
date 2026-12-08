@@ -26,7 +26,7 @@ final class QuickActionsPanel {
     }
 
     enum Action {
-        case openScene, settings, saveLayout, restoreLayout(String), deleteLayout(String)
+        case openScene, swapWindows, settings, saveLayout, restoreLayout(String), deleteLayout(String)
         case sleepNow, toggleClamshell, toggleClamshellWithoutDisplay
         case screenRecording, accessibility, quit
     }
@@ -198,6 +198,7 @@ private struct QuickActionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            swapButton
             tiles
             sleepSection
             if !content.layouts.isEmpty { layoutSection }
@@ -234,6 +235,11 @@ private struct QuickActionsView: View {
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
         }
+    }
+
+    /// En sık iş: yan yana pencerelerin yerini değiştirmek, tam genişlikte.
+    private var swapButton: some View {
+        SwapButton { perform(.swapWindows) }
     }
 
     private var tiles: some View {
@@ -314,6 +320,40 @@ private struct SectionTitle: View {
             .font(.system(size: 10.5, weight: .semibold))
             .foregroundStyle(.secondary)
             .padding(.leading, 2)
+    }
+}
+
+private struct SwapButton: View {
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .shadow(color: .orange.opacity(0.35), radius: hover ? 4 : 2, y: 1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tx("Pencerelerin yerini değiştir", "Swap windows"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(tx("Soldaki ile sağdaki yer değiştirir", "Left and right trade places"))
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(LinearGradient(colors: [Color.orange.opacity(hover ? 0.24 : 0.13), Color.pink.opacity(hover ? 0.2 : 0.09)], startPoint: .leading, endPoint: .trailing)))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.orange.opacity(hover ? 0.4 : 0.18)))
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.12), value: hover)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 

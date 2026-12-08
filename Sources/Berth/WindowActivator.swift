@@ -594,6 +594,18 @@ enum WindowActivator {
         return titleOf(window)
     }
 
+    /// Uygulamanın odaktaki penceresi: başlık ve kare (yer değiştirme için).
+    static func focusedWindow(pid: pid_t) -> (title: String, frame: CGRect)? {
+        guard isTrusted else { return nil }
+        let element = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(element, 0.3)
+        guard let window = elementAttribute(element, kAXFocusedWindowAttribute),
+              let origin = pointAttribute(window, kAXPositionAttribute),
+              let size = sizeAttribute(window, kAXSizeAttribute)
+        else { return nil }
+        return (titleOf(window) ?? "", CGRect(origin: origin, size: size))
+    }
+
     /// Uygulamanın o an erişilebilir pencereleri: Ekran Kaydı izni yokken başlık buradan okunur.
     /// Kısa zaman aşımı: takılan bir uygulama kaplamanın açılışını bekletmesin.
     /// Başka alandaki pencereler bu listede olmayabilir.

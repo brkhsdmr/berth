@@ -978,3 +978,74 @@ final class MediaKeysTests: XCTestCase {
         XCTAssertTrue(MediaKeys.swapPairs(vendor: 1, product: 2).isEmpty)
     }
 }
+
+final class SideSwapTests: XCTestCase {
+    let area = CGRect(x: 0, y: 25, width: 1920, height: 1100)
+    var left: CGRect { CGRect(x: 0, y: 25, width: 960, height: 1100) }
+    var right: CGRect { CGRect(x: 960, y: 25, width: 960, height: 1100) }
+
+    func testFindsWindowOnOtherHalf() {
+        XCTAssertEqual(SideSwap.partner(of: left, candidates: [right], workArea: area), 0)
+        XCTAssertEqual(SideSwap.partner(of: right, candidates: [left], workArea: area), 0)
+    }
+
+    func testTakesFrontmostOnOtherSide() {
+        let back = CGRect(x: 980, y: 40, width: 900, height: 1000)
+        XCTAssertEqual(SideSwap.partner(of: left, candidates: [left.offsetBy(dx: 10, dy: 10), right, back], workArea: area), 1)
+    }
+
+    func testUnevenSplitStillPairs() {
+        let wide = CGRect(x: 0, y: 25, width: 1150, height: 1100)
+        let narrow = CGRect(x: 1150, y: 25, width: 770, height: 1100)
+        XCTAssertEqual(SideSwap.partner(of: narrow, candidates: [wide], workArea: area), 0)
+    }
+
+    func testIgnoresFullWidthAndSameSide() {
+        XCTAssertNil(SideSwap.partner(of: area, candidates: [right], workArea: area))
+        XCTAssertNil(SideSwap.partner(of: left, candidates: [area, left], workArea: area))
+    }
+
+    func testIgnoresSmallAndOverlapping() {
+        let palette = CGRect(x: 1500, y: 100, width: 120, height: 300)
+        let overlapping = CGRect(x: 500, y: 25, width: 960, height: 1100)
+        XCTAssertNil(SideSwap.partner(of: left, candidates: [palette, overlapping], workArea: area))
+    }
+
+    func testOtherScreenIgnored() {
+        let elsewhere = CGRect(x: 2880, y: 25, width: 960, height: 1100)
+        XCTAssertNil(SideSwap.partner(of: left, candidates: [elsewhere], workArea: area))
+    }
+}
+
+final class SoloModifierTests: XCTestCase {
+    func testQuickTapTriggers() {
+        var d = SoloModifierDetector(key: .rightOption)
+        XCTAssertFalse(d.flagsChanged(keyCode: 61, flags: 0x80040, time: 0))
+        XCTAssertTrue(d.flagsChanged(keyCode: 61, flags: 0, time: 0.2))
+    }
+
+    func testTypingWithOptionDoesNotTrigger() {
+        var d = SoloModifierDetector(key: .rightOption)
+        _ = d.flagsChanged(keyCode: 61, flags: 0x80040, time: 0)
+        d.interrupted()
+        XCTAssertFalse(d.flagsChanged(keyCode: 61, flags: 0, time: 0.2))
+    }
+
+    func testLongHoldAndOtherModifiersDoNotTrigger() {
+        var d = SoloModifierDetector(key: .rightOption)
+        _ = d.flagsChanged(keyCode: 61, flags: 0x80040, time: 0)
+        XCTAssertFalse(d.flagsChanged(keyCode: 61, flags: 0, time: 0.9))
+        _ = d.flagsChanged(keyCode: 61, flags: 0x180048, time: 1)   // sol ⌘ basılıyken
+        XCTAssertFalse(d.flagsChanged(keyCode: 61, flags: 0x100008, time: 1.1))
+        _ = d.flagsChanged(keyCode: 61, flags: 0x80040, time: 2)
+        XCTAssertFalse(d.flagsChanged(keyCode: 55, flags: 0x180048, time: 2.1)) // arada sol ⌘
+        XCTAssertFalse(d.flagsChanged(keyCode: 61, flags: 0x100008, time: 2.2))
+    }
+
+    func testLeftOptionIgnored() {
+        var d = SoloModifierDetector(key: .rightOption)
+        _ = d.flagsChanged(keyCode: 58, flags: 0x80020, time: 0)
+        XCTAssertFalse(d.flagsChanged(keyCode: 58, flags: 0, time: 0.1))
+        XCTAssertFalse(SoloModifierDetector(key: .off).key.keyCode != nil)
+    }
+}

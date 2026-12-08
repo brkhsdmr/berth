@@ -173,3 +173,11 @@ macOS kapak kapalı çalışmaya yalnızca adaptör takılıyken izin veriyor; p
 ## Menü çubuğu: hızlı işlemler
 
 Sağ tık menüsü kaldırıldı; simgenin üzerine gelince (0,18 sn bekleme) altında odak almayan bir panel açılır (`QuickActions.swift`, `.nonactivatingPanel`, `.popUpMenu` düzeyi). Sağ tık da aynı paneli açar, sol tık sahneyi. Panelin kapanması için imleç simgeden ve panelden 0,35 sn uzak kalmalı; ikisinin arasındaki boşluk birleşik alan sayılır. Odak almayan pencerede ilk tık düğmeye gitsin diye `acceptsFirstMouse`. Uyku anahtarları paneli kapatmaz, yerinde yenilenir; düzen silme iki tık ister.
+
+## Yan yana pencerelerin yer değiştirmesi
+
+Odaktaki pencere (AX `kAXFocusedWindow`) ile aynı ekranın öbür yarısındaki pencere (ekrandaki pencereler önden arkaya `CGWindowList`, eş seçimi `SideSwap`) kareleriyle takas edilir; çizgi kaydırılmışsa oran korunur, sola gelen öne alınır. Tetikleyiciler: genel kısayol (varsayılan ⌃⌥Space), hızlı işlemler paneli, isteğe bağlı tek tuş.
+
+- Microsoft Designer Compact'in emoji tuşu kendine özgü bir kod göndermiyor: sol Ctrl+Shift+Alt+Win+Space (HID'de E0–E3 ve 0x2C, ölçüldü). macOS eşlemesinden sonra ⌃⌥⇧⌘Space; kısayol olarak kaydedilebilir.
+- Tek tuş (`SoloModifierDetector`): sağ değiştirici tek başına ve 0,5 sn'den kısa basılıp bırakılınca. Aygıta bağlı bayrak bitleriyle sağ/sol ayrılır; arada tuş, tık ya da başka değiştirici varsa sayılmaz (sağ Option ile özel karakter yazmak tetiklemez). Yalnızca dinleyen olay musluğu.
+- Windows App (ve öbür uzak masaüstü uygulamaları) öndeyken kısayol bırakılır, tek tuş yok sayılır: emoji tuşu Windows'ta çalışmaya devam etsin.
