@@ -254,6 +254,8 @@ private final class DynamicPointer {
     private var restTimer: Timer?
     private var lastMove = CFAbsoluteTimeGetCurrent()
     private var lastCheck = 0.0
+    /// Fare bağlı değilken (ör. boşta Bluetooth bağlantısını bıraktı) günlük her saniye dolmasın.
+    private var missingLogged = false
     private let log = Logger(subsystem: "io.github.brkhsdmr.berth", category: "MouseTuner")
 
     /// `force`: fare yeniden bağlanmış olabilir, servisler yeniden aranır.
@@ -269,9 +271,13 @@ private final class DynamicPointer {
         start()
     }
 
+    /// İstemci her aramada yeniden kurulur: run loop'a bağlanmamış basit istemcinin servis listesi
+    /// güncellenmiyor. Bluetooth fare boşta bağlantıyı bırakıp yeniden bağlanınca yeni servis eski
+    /// istemcide hiç görünmüyordu; çarpan yazılamıyor, fare yalnızca düz hızda kalıyordu (ölçüldü:
+    /// saatlerce saniyede bir "servis bulunamadı").
     private func findServices() {
         typealias Create = @convention(c) (CFAllocator?) -> Unmanaged<IOHIDEventSystemClient>?
-        if client == nil, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "IOHIDEventSystemClientCreateSimpleClient") {
+        if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "IOHIDEventSystemClientCreateSimpleClient") {
             client = unsafeBitCast(symbol, to: Create.self)(kCFAllocatorDefault)?.takeRetainedValue()
         }
         guard let client, let all = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] else { return }
@@ -379,9 +385,16 @@ private final class DynamicPointer {
             if services[name]?.isEmpty ?? true { stale = true }
         }
         if stale {
-            log.notice("Fare servisi bulunamadı, yeniden aranıyor")
             services = [:]
             findServices()
+            let found = accelerators.keys.allSatisfy { !(services[$0]?.isEmpty ?? true) }
+            if found {
+                if missingLogged { log.notice("Fare servisi yeniden bulundu, çarpan yazıldı") }
+                missingLogged = false
+            } else if !missingLogged {
+                log.notice("Fare servisi bulunamadı (bağlı değil olabilir), aranmaya devam ediliyor")
+                missingLogged = true
+            }
             for (name, accelerator) in accelerators { write(accelerator.factor, to: name, previous: nil) }
         }
     }
