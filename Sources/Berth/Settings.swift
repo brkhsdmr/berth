@@ -29,6 +29,13 @@ final class AppSettings: ObservableObject {
         static let swapWholeRegion = "swapWholeRegion"
         static let cycleSoloKey = "cycleSoloKey"
         static let cycleSameAppOnly = "cycleSameAppOnly"
+        static let splitHandle = "splitHandleEnabled"
+        static let splitHandlePosition = "splitHandlePosition"
+        static let splitHandleLine = "splitHandleLineVisible"
+        static let regionMenu = "regionMenuEnabled"
+        static let regionPalette = "regionPaletteEnabled"
+        static let regionPaletteHover = "regionPaletteHover"
+        static let regionDock = "regionDockEnabled"
         static let fullScreenDock = "fullScreenDockEnabled"
         static let fullScreenDockInWindowsApp = "fullScreenDockInWindowsApp"
         static let fullScreenMenuBarInWindowsApp = "fullScreenMenuBarInWindowsApp"
@@ -325,6 +332,35 @@ final class AppSettings: ObservableObject {
         }
     }
     var onCycleSoloKeyChange: ((SoloModifierKey) -> Void)?
+    /// Yan yana iki bölgenin arasında bölme tutamacı (`SplitHandles`).
+    @Published var splitHandleEnabled: Bool {
+        didSet { UserDefaults.standard.set(splitHandleEnabled, forKey: Key.splitHandle); onSplitHandleChange?() }
+    }
+    @Published var splitHandlePosition: SplitHandles.Position {
+        didSet { UserDefaults.standard.set(splitHandlePosition.rawValue, forKey: Key.splitHandlePosition); onSplitHandleChange?() }
+    }
+    /// Tutamaç dururken ince çizgi görünsün mü (görünmezse imleç gelince açılır).
+    @Published var splitHandleLineVisible: Bool {
+        didSet { UserDefaults.standard.set(splitHandleLineVisible, forKey: Key.splitHandleLine); onSplitHandleChange?() }
+    }
+    var onSplitHandleChange: (() -> Void)?
+    /// Menü çubuğunda bölge kontrolü (`RegionMenu`).
+    @Published var regionMenuEnabled: Bool {
+        didSet { UserDefaults.standard.set(regionMenuEnabled, forKey: Key.regionMenu); onRegionMenuChange?() }
+    }
+    var onRegionMenuChange: (() -> Void)?
+    /// Ekrana sabitlenen bölge paleti (`RegionPalette`); düğmeler tıkla mı üzerinde durunca mı.
+    @Published var regionPaletteEnabled: Bool {
+        didSet { UserDefaults.standard.set(regionPaletteEnabled, forKey: Key.regionPalette); onRegionPaletteChange?() }
+    }
+    @Published var regionPaletteHover: Bool {
+        didSet { UserDefaults.standard.set(regionPaletteHover, forKey: Key.regionPaletteHover); onRegionPaletteChange?() }
+    }
+    /// Berth'in Dock simgesinde bölge menüsü (`RegionPalette`, Dock kipi).
+    @Published var regionDockEnabled: Bool {
+        didSet { UserDefaults.standard.set(regionDockEnabled, forKey: Key.regionDock); onRegionPaletteChange?() }
+    }
+    var onRegionPaletteChange: (() -> Void)?
     /// Katman geçişi yalnızca odaktaki uygulamanın pencereleri arasında mı.
     @Published var cycleSameAppOnly: Bool {
         didSet { UserDefaults.standard.set(cycleSameAppOnly, forKey: Key.cycleSameAppOnly) }
@@ -418,6 +454,13 @@ final class AppSettings: ObservableObject {
         swapWholeRegion = defaults.object(forKey: Key.swapWholeRegion) as? Bool ?? true
         cycleSoloKey = defaults.string(forKey: Key.cycleSoloKey).flatMap(SoloModifierKey.init(rawValue:)) ?? .off
         cycleSameAppOnly = defaults.object(forKey: Key.cycleSameAppOnly) as? Bool ?? false
+        splitHandleEnabled = defaults.object(forKey: Key.splitHandle) as? Bool ?? false
+        splitHandlePosition = defaults.string(forKey: Key.splitHandlePosition).flatMap(SplitHandles.Position.init(rawValue:)) ?? .top
+        splitHandleLineVisible = defaults.object(forKey: Key.splitHandleLine) as? Bool ?? true
+        regionMenuEnabled = defaults.object(forKey: Key.regionMenu) as? Bool ?? false
+        regionPaletteEnabled = defaults.object(forKey: Key.regionPalette) as? Bool ?? false
+        regionPaletteHover = defaults.object(forKey: Key.regionPaletteHover) as? Bool ?? false
+        regionDockEnabled = defaults.object(forKey: Key.regionDock) as? Bool ?? false
     }
 
     func setSwapShortcut(_ next: Shortcut) -> Bool {
@@ -748,11 +791,30 @@ private struct OpenTab: View {
                     Text(tx("Bölgedeki tüm uygulamalar", "All apps in the area")).tag(false)
                     Text(tx("Yalnız odaktaki uygulama", "Only the focused app")).tag(true)
                 }
-                .disabled(settings.cycleSoloKey == .off)
+                Toggle(tx("Dock'taki Berth simgesinde bölge menüsü (tıkla: yer değiştir)", "Area menu on Berth's Dock icon (click: swap)"), isOn: $settings.regionDockEnabled)
+                if settings.regionDockEnabled {
+                    Text(tx("Berth'i Uygulamalar klasöründen Dock'a sürükleyip bırakın.", "Drag Berth from Applications to the Dock."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle(tx("Ekrana sabitlenen yuvarlak simge (tıkla: yer değiştir, üzerine gel: menü, sürükle: taşı)", "Pinned round button (click: swap, hover: menu, drag: move)"), isOn: $settings.regionPaletteEnabled)
+                if settings.regionPaletteEnabled || settings.regionDockEnabled {
+                    Picker(tx("Palet düğmeleri", "Palette buttons"), selection: $settings.regionPaletteHover) {
+                        Text(tx("Tıklayınca", "On click")).tag(false)
+                        Text(tx("Tıklayınca ya da üzerinde durunca (0,4 sn)", "On click or hover (0.4 s)")).tag(true)
+                    }
+                }
+                Toggle(tx("Menü çubuğunda ⇄ simgesi: üzerinde durunca yer değiştir, tıklayınca bölgeler", "⇄ in the menu bar: hover to swap, click for areas"), isOn: $settings.regionMenuEnabled)
+                Toggle(tx("Bölme çizgisinde tutamaç göster", "Show a handle on the divider"), isOn: $settings.splitHandleEnabled)
+                if settings.splitHandleEnabled {
+                    Picker(tx("Tutamacın yeri", "Handle position"), selection: $settings.splitHandlePosition) {
+                        ForEach(SplitHandles.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    Toggle(tx("Dururken ince çizgi olarak görünsün", "Show as a thin line when idle"), isOn: $settings.splitHandleLineVisible)
+                }
             } header: {
                 Text(tx("Yan yana pencereler", "Side-by-side windows"))
             } footer: {
-                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Bölge, ekranın o yarısında üst üste duran pencerelerdir. Katman geçişi bölgedeki en alttaki pencereyi öne alır; tekrarlandıkça hepsi sırayla gelir. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Microsoft klavyede AltGr, Ctrl/⌘ eşlemesine göre sağ ⌃ olabilir. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The area is the windows stacked on that half of the screen. Cycling brings the bottom window of the area to the front; repeat to go through them all. The single key works when tapped on its own; typing characters with it doesn't trigger it. On a Microsoft keyboard AltGr may act as right ⌃, depending on your modifier mapping. Both are off while Windows App is in front, so the keys go to Windows."))
+                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Bölge, ekranın o yarısında üst üste duran pencerelerdir. Katman geçişi bölgedeki en alttaki pencereyi öne alır; tekrarlandıkça hepsi sırayla gelir. Tutamaç, yan yana iki bölgenin arasındaki çizgide durur: üzerine gelince ◀ ⇄ ▶ düğmeleri açılır; sürükleyince çizgi kayar ve iki taraf birlikte boyutlanır, çift tık eşitler. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Microsoft klavyede AltGr, Ctrl/⌘ eşlemesine göre sağ ⌃ olabilir. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The area is the windows stacked on that half of the screen. Cycling brings the bottom window of the area to the front; repeat to go through them all. The handle sits on the line between two side-by-side areas: hover for ◀ ⇄ ▶; drag it to move the divider and resize both sides, double-click to make them even. The single key works when tapped on its own; typing characters with it doesn't trigger it. On a Microsoft keyboard AltGr may act as right ⌃, depending on your modifier mapping. Both are off while Windows App is in front, so the keys go to Windows."))
                     .font(.callout).foregroundStyle(.secondary)
             }
 

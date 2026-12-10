@@ -68,6 +68,12 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private var swapHotKey: GlobalHotKey?
     private let swapSoloKey = SoloKeyTrigger()
     private let cycleSoloKey = SoloKeyTrigger()
+    let splitHandles = SplitHandles()
+    let regionMenu = RegionMenu()
+    let regionPalette = RegionPalette()
+    let regionDock = RegionPalette(mode: .dock)
+    /// Dock'taki Berth simgesine tıklanınca odak geri verilecek uygulama.
+    private var lastOtherApp: NSRunningApplication?
     private var registeredShortcut: Shortcut?
     private var statusItem: NSStatusItem?
     private var observers: [NSObjectProtocol] = []
@@ -126,6 +132,12 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
                 DockTrace.log("yok sayildi: sahne acik=\(self.isOpen) yerlestirme=\(self.isPlacingSpace)")
                 return
             }
+            if self.settings.regionDockEnabled, let item, item.bundleID == Bundle.main.bundleIdentifier {
+                self.dockPreview.dockItemChanged(nil)
+                self.regionDock.dockHovered(item.frame)
+                return
+            }
+            guard self.settings.dockPreviewsEnabled else { return }
             self.dockPreview.dockItemChanged(item)
         }
         dockPreview.liveItemFrame = { [weak self] in self?.dockWatcher.liveItemFrame() }
@@ -143,7 +155,8 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onDockPreviewsChange = { [weak self] enabled in
             guard let self else { return }
-            if enabled { self.dockWatcher.start() } else { self.dockWatcher.stop(); self.dockPreview.hide() }
+            if enabled || self.settings.regionDockEnabled { self.dockWatcher.start() } else { self.dockWatcher.stop() }
+            if !enabled { self.dockPreview.hide() }
         }
         dockPreview.stripFrame = { [weak self] in self?.fullScreenDock.frame }
         dockPreview.keepDockOpen = { [weak self] in self?.settings.keepDockOpenDuringPreview ?? false }
@@ -248,6 +261,60 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onCycleSoloKeyChange = { [weak self] key in self?.cycleSoloKey.configure(key: key) }
         cycleSoloKey.configure(key: settings.cycleSoloKey)
+        splitHandles.states = { [weak self] in self?.splitStates() ?? [] }
+        splitHandles.onSwap = { [weak self] display in
+            guard let self, let context = self.splitContext(display: display) else { return }
+            self.swapRegions(context.left, context.right, windows: context.windows)
+        }
+        splitHandles.onCycle = { [weak self] display, side in
+            guard let self, let context = self.splitContext(display: display) else { return }
+            self.cycleRegion(anchor: side == .left ? context.left : context.right, windows: context.windows)
+        }
+        splitHandles.onResize = { [weak self] display, x in
+            guard let self, let context = self.splitContext(display: display) else { return }
+            self.resizeRegions(left: context.leftMembers, right: context.rightMembers, to: context.split.resized(to: x))
+        }
+        splitHandles.onEven = { [weak self] display in
+            guard let self, let context = self.splitContext(display: display) else { return }
+            self.resizeRegions(left: context.leftMembers, right: context.rightMembers, to: context.split.resized(to: context.split.evenDivider))
+        }
+        regionMenu.snapshot = { [weak self] display in self?.regionSnapshot(display: display) }
+        regionMenu.onSwap = { [weak self] display in self?.splitHandles.onSwap?(display) }
+        regionMenu.onCycle = { [weak self] display, side in self?.splitHandles.onCycle?(display, side) }
+        regionMenu.onRaise = { item in
+            guard let element = WindowActivator.windowElements(pid: item.pid)[item.id] else { return }
+            try? WindowActivator.raise(element, pid: item.pid)
+        }
+        regionMenu.onRatio = { [weak self] display, ratio in
+            guard let self, let context = self.splitContext(display: display) else { return }
+            let x = context.split.left.minX + ratio * (context.split.right.maxX - context.split.left.minX)
+            self.resizeRegions(left: context.leftMembers, right: context.rightMembers, to: context.split.resized(to: x))
+        }
+        settings.onRegionMenuChange = { [weak self] in
+            guard let self else { return }
+            self.regionMenu.configure(enabled: self.settings.regionMenuEnabled)
+        }
+        regionMenu.configure(enabled: settings.regionMenuEnabled)
+        for palette in [regionPalette, regionDock] {
+            palette.info = { [weak self] display in
+                guard let self, !Self.keyboardGrabberInFront, let context = self.splitContext(display: display) else { return nil }
+                return RegionPalette.Info(left: context.leftMembers.count, right: context.rightMembers.count,
+                                          leftFrame: context.split.left, rightFrame: context.split.right, evenX: context.split.evenDivider)
+            }
+            palette.isHidden = { [weak self] in (self?.isOpen ?? false) || Self.keyboardGrabberInFront }
+            palette.onSwap = { [weak self] display in self?.splitHandles.onSwap?(display) }
+            palette.onCycle = { [weak self] display, side in self?.splitHandles.onCycle?(display, side) }
+            palette.onEven = { [weak self] display in self?.splitHandles.onEven?(display) }
+        }
+        settings.onRegionPaletteChange = { [weak self] in self?.configureRegionPalettes() }
+        configureRegionPalettes()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            MainActor.assumeIsolated { self?.lastOtherApp = app }
+        }
+        settings.onSplitHandleChange = { [weak self] in self?.configureSplitHandles() }
+        configureSplitHandles()
         settings.onShortcutChange = { [weak self] shortcut in
             guard let self else { return false }
             // Kısayol kapalıyken yalnızca kaydedilir; açılınca alınır.
@@ -418,10 +485,29 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     }
 
     /// Ekrandaki sıradan bir pencere (önden arkaya sıralı listede).
-    private struct ScreenWindow {
+    struct ScreenWindow: Equatable {
         let pid: pid_t
         let id: CGWindowID
         let frame: CGRect
+        var title: String = ""
+    }
+
+    /// Etkin alandaki sıradan pencereler, önden arkaya (Berth'ünkiler hariç). İzin istemez.
+    static func screenWindows() -> [ScreenWindow] {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var windows: [ScreenWindow] = []
+        for entry in info {
+            guard entry[kCGWindowLayer as String] as? Int == 0,
+                  let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let number = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds)
+            else { continue }
+            windows.append(ScreenWindow(pid: pid, id: number, frame: frame, title: entry[kCGWindowName as String] as? String ?? ""))
+        }
+        return windows
     }
 
     /// Yer değiştirme ve katman geçişi için: odaktaki pencere, ekranı ve ekrandaki pencereler.
@@ -439,18 +525,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             return nil
         }
         let focusedID = WindowActivator.focusedWindowID(pid: app.processIdentifier)
-        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var windows: [ScreenWindow] = []
-        for entry in info {
-            guard entry[kCGWindowLayer as String] as? Int == 0,
-                  let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                  let number = entry[kCGWindowNumber as String] as? CGWindowID,
-                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: bounds)
-            else { continue }
-            windows.append(ScreenWindow(pid: pid, id: number, frame: frame))
-        }
+        let windows = Self.screenWindows()
         let focused = windows.first { $0.id == focusedID }
             ?? windows.first { $0.pid == app.processIdentifier && Self.sameFrame($0.frame, focusedAX.frame) }
             ?? ScreenWindow(pid: app.processIdentifier, id: 0, frame: focusedAX.frame)
@@ -468,8 +543,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         return result
     }
 
-    /// Odaktaki pencerenin bölgesi ile ekranın öbür yarısındaki bölge yer değiştirir (ayara göre
-    /// yalnız üstteki pencereler). Katman sırası korunur, sola gelen bölgenin üstteki penceresi odakta.
+    /// Odaktaki pencerenin bölgesi ile ekranın öbür yarısındaki bölge yer değiştirir.
     func swapSideWindows() {
         guard let layout = focusedLayout() else { return }
         let focused = layout.focused
@@ -478,48 +552,57 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             Toast.show(tx("Bu ekranda yan yana iki pencere bulunamadı.", "No two side-by-side windows on this screen."))
             return
         }
-        let partner = others[index]
+        swapRegions(focused, others[index], windows: layout.windows)
+    }
+
+    /// İki bölge (ayara göre yalnız üstteki pencereler) yer değiştirir. Katman sırası korunur,
+    /// sola gelen bölgenin üstteki penceresi odağa alınır.
+    func swapRegions(_ first: ScreenWindow, _ second: ScreenWindow, windows: [ScreenWindow]) {
         let whole = settings.swapWholeRegion
         // Önden arkaya: her bölgenin kendi sırası.
-        let ownGroup = whole
-            ? layout.windows.filter { $0.id == focused.id || (WindowRegion.belongs($0.frame, to: focused.frame) && !WindowRegion.belongs($0.frame, to: partner.frame)) }
-            : [focused]
-        let otherGroup = whole
-            ? layout.windows.filter { $0.id == partner.id || (WindowRegion.belongs($0.frame, to: partner.frame) && !WindowRegion.belongs($0.frame, to: focused.frame)) }
-            : [partner]
-        let elements = Self.elements(for: ownGroup + otherGroup)
-        let focusedGoesLeft = partner.frame.midX < focused.frame.midX
-        let fromFocused = focused.frame, fromPartner = partner.frame
+        let firstGroup = whole
+            ? windows.filter { $0.id == first.id || (WindowRegion.belongs($0.frame, to: first.frame) && !WindowRegion.belongs($0.frame, to: second.frame)) }
+            : [first]
+        let secondGroup = whole
+            ? windows.filter { $0.id == second.id || (WindowRegion.belongs($0.frame, to: second.frame) && !WindowRegion.belongs($0.frame, to: first.frame)) }
+            : [second]
+        let elements = Self.elements(for: firstGroup + secondGroup)
+        let firstGoesLeft = second.frame.midX < first.frame.midX
+        let fromFirst = first.frame, fromSecond = second.frame
 
         Task { @MainActor in
             var failures = 0
-            for window in ownGroup {
+            for window in firstGroup {
                 guard let element = elements[window.id] else { failures += 1; continue }
-                do { try await WindowActivator.place(element, to: fromPartner) } catch { failures += 1 }
+                do { try await WindowActivator.place(element, to: fromSecond) } catch { failures += 1 }
             }
-            for window in otherGroup {
+            for window in secondGroup {
                 guard let element = elements[window.id] else { failures += 1; continue }
-                do { try await WindowActivator.place(element, to: fromFocused) } catch { failures += 1 }
+                do { try await WindowActivator.place(element, to: fromFirst) } catch { failures += 1 }
             }
             // Taşımak katman sırasını değiştirmiyor; her pencereyi öne almak ise uygulama
             // etkinleştirmeleri yüzünden sırayı karıştırıyordu (öndeki Chrome arkaya düştü).
             // Yalnızca sola gelen bölgenin en üstteki penceresi odağa alınır.
-            let leftGroup = focusedGoesLeft ? ownGroup : otherGroup
+            let leftGroup = firstGoesLeft ? firstGroup : secondGroup
             if let top = leftGroup.first, let element = elements[top.id] {
                 try? WindowActivator.raise(element, pid: top.pid)
             }
             if failures > 0 {
                 Toast.show(tx("\(failures) pencere taşınamadı.", "\(failures) window(s) couldn't be moved."))
             }
+            self.splitHandles.refreshSoon()
         }
     }
 
     /// Odaktaki pencerenin bölgesinde en alttaki pencere öne alınır; tekrarlandıkça hepsi sırayla gelir.
     func cycleRegionWindows() {
         guard let layout = focusedLayout() else { return }
-        let focused = layout.focused
-        var stack = layout.windows.filter { $0.id == focused.id || WindowRegion.belongs($0.frame, to: focused.frame) }
-        if settings.cycleSameAppOnly { stack = stack.filter { $0.pid == focused.pid } }
+        cycleRegion(anchor: layout.focused, windows: layout.windows)
+    }
+
+    func cycleRegion(anchor: ScreenWindow, windows: [ScreenWindow]) {
+        var stack = windows.filter { $0.id == anchor.id || WindowRegion.belongs($0.frame, to: anchor.frame) }
+        if settings.cycleSameAppOnly { stack = stack.filter { $0.pid == anchor.pid } }
         guard stack.count > 1, let bottom = stack.last else {
             Toast.show(tx("Bu bölgede başka pencere yok.", "No other window in this area."))
             return
@@ -532,6 +615,95 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             try WindowActivator.raise(element, pid: bottom.pid)
         } catch {
             Toast.show((error as? WindowActionError)?.description ?? String(describing: error))
+        }
+        splitHandles.refreshSoon()
+    }
+
+    private func configureRegionPalettes() {
+        regionPalette.configure(enabled: settings.regionPaletteEnabled, hover: settings.regionPaletteHover)
+        regionDock.configure(enabled: settings.regionDockEnabled, hover: settings.regionPaletteHover)
+        if settings.regionDockEnabled { dockWatcher.start() } else if !settings.dockPreviewsEnabled { dockWatcher.stop() }
+    }
+
+    /// Dock'taki Berth simgesine tıklandı: bölge menüsü açıksa yer değiştir, odağı geri ver.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard settings.regionDockEnabled, !isOpen else { return true }
+        regionDock.performDockClick()
+        let previous = lastOtherApp
+        DispatchQueue.main.async {
+            if NSApp.isActive, let previous, !previous.isTerminated { previous.activate() }
+        }
+        return false
+    }
+
+    private func configureSplitHandles() {
+        splitHandles.configure(enabled: settings.splitHandleEnabled, position: settings.splitHandlePosition,
+                               lineVisible: settings.splitHandleLineVisible)
+    }
+
+    private struct SplitContext {
+        let split: SplitLayout
+        let windows: [ScreenWindow]
+        let left: ScreenWindow
+        let right: ScreenWindow
+        let leftMembers: [ScreenWindow]
+        let rightMembers: [ScreenWindow]
+    }
+
+    /// Bir ekrandaki yan yana bölgeler; yoksa nil.
+    private func splitContext(display: CGDirectDisplayID, windows all: [ScreenWindow]? = nil) -> SplitContext? {
+        guard let screen = NSScreen.screens.first(where: { $0.displayID == display }) else { return nil }
+        let area = Self.cgVisibleFrame(screen)
+        let windows = (all ?? Self.screenWindows()).filter { area.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        guard let split = SplitLayout.detect(frames: windows.map(\.frame), workArea: area),
+              let leftIndex = split.leftMembers.first, let rightIndex = split.rightMembers.first
+        else { return nil }
+        return SplitContext(split: split, windows: windows, left: windows[leftIndex], right: windows[rightIndex],
+                            leftMembers: split.leftMembers.map { windows[$0] }, rightMembers: split.rightMembers.map { windows[$0] })
+    }
+
+    /// Menü çubuğu bölge kontrolü için bir ekranın durumu.
+    private func regionSnapshot(display: CGDirectDisplayID) -> RegionMenu.Snapshot? {
+        guard !Self.keyboardGrabberInFront, let context = splitContext(display: display) else { return nil }
+        func items(_ windows: [ScreenWindow]) -> [RegionMenu.Item] {
+            windows.map { RegionMenu.Item(id: $0.id, pid: $0.pid, app: NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? "?", title: $0.title) }
+        }
+        let total = context.split.right.maxX - context.split.left.minX
+        let ratio = total > 0 ? Double((context.split.dividerX - context.split.left.minX) / total) : 0.5
+        return RegionMenu.Snapshot(display: display, left: items(context.leftMembers), right: items(context.rightMembers), ratio: ratio)
+    }
+
+    /// Bölme tutamaçları için her ekranın durumu. Sahne açıkken ve uzak masaüstü öndeyken yok.
+    private func splitStates() -> [SplitHandles.State] {
+        guard !isOpen, !Self.keyboardGrabberInFront else { return [] }
+        let all = Self.screenWindows()
+        return NSScreen.screens.compactMap { screen in
+            guard let context = splitContext(display: screen.displayID, windows: all) else { return nil }
+            func names(_ windows: [ScreenWindow]) -> String {
+                var seen: [String] = []
+                for window in windows {
+                    let name = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "?"
+                    if !seen.contains(name) { seen.append(name) }
+                }
+                return seen.joined(separator: ", ")
+            }
+            return SplitHandles.State(displayID: screen.displayID, dividerX: context.split.dividerX,
+                                      span: context.split.verticalSpan,
+                                      leftCount: context.leftMembers.count, rightCount: context.rightMembers.count,
+                                      leftNames: names(context.leftMembers), rightNames: names(context.rightMembers))
+        }
+    }
+
+    /// Bölme çizgisi taşındı: iki bölgedeki tüm pencereler yeni karelere yerleşir.
+    func resizeRegions(left: [ScreenWindow], right: [ScreenWindow], to frames: (left: CGRect, right: CGRect)) {
+        let elements = Self.elements(for: left + right)
+        Task { @MainActor in
+            for window in left { if let element = elements[window.id] { try? await WindowActivator.place(element, to: frames.left) } }
+            for window in right { if let element = elements[window.id] { try? await WindowActivator.place(element, to: frames.right) } }
+            self.splitHandles.refreshSoon()
+            self.regionMenu.refreshSoon()
+            self.regionPalette.refreshSoon()
+            self.regionDock.refreshSoon()
         }
     }
 

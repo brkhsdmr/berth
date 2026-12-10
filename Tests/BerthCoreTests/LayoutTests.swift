@@ -1069,3 +1069,33 @@ final class WindowRegionTests: XCTestCase {
         XCTAssertFalse(WindowRegion.belongs(full, to: right))
     }
 }
+
+final class SplitLayoutTests: XCTestCase {
+    let area = CGRect(x: 0, y: 25, width: 1920, height: 1100)
+    let left = CGRect(x: 0, y: 25, width: 960, height: 1100)
+    let right = CGRect(x: 960, y: 25, width: 960, height: 1100)
+
+    func testDetectsSplitAndMembers() {
+        let behind = CGRect(x: 965, y: 30, width: 950, height: 1090)
+        let split = SplitLayout.detect(frames: [right, left, behind], workArea: area)
+        XCTAssertEqual(split?.left, left)
+        XCTAssertEqual(split?.right, right)
+        XCTAssertEqual(split?.leftMembers, [1])
+        XCTAssertEqual(split?.rightMembers, [0, 2])
+        XCTAssertEqual(split?.dividerX, 960)
+    }
+
+    func testNoSplitWithSingleWindow() {
+        XCTAssertNil(SplitLayout.detect(frames: [left], workArea: area))
+        XCTAssertNil(SplitLayout.detect(frames: [area, left], workArea: CGRect(x: 3000, y: 0, width: 100, height: 100)))
+    }
+
+    func testResizeKeepsOuterEdgesAndClamps() {
+        let split = SplitLayout(left: left, right: right, leftMembers: [], rightMembers: [])
+        let moved = split.resized(to: 1150)
+        XCTAssertEqual(moved.left, CGRect(x: 0, y: 25, width: 1150, height: 1100))
+        XCTAssertEqual(moved.right, CGRect(x: 1150, y: 25, width: 770, height: 1100))
+        XCTAssertEqual(split.resized(to: 1900).right.width, SplitLayout.minimumWidth)
+        XCTAssertEqual(split.evenDivider, 960)
+    }
+}

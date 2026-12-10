@@ -168,7 +168,7 @@ final class QuickActionsPanel {
 }
 
 /// Durum çubuğu düğmesinde imleç girişini bildirir (çıkışı panel kendisi izler).
-private final class HoverTracker: NSResponder {
+final class HoverTracker: NSResponder {
     private let onChange: (Bool) -> Void
     init(onChange: @escaping (Bool) -> Void) {
         self.onChange = onChange
@@ -184,7 +184,7 @@ private final class HoverTracker: NSResponder {
 }
 
 /// Odak almayan panelde ilk tık da düğmeye gitsin.
-private final class FirstMouseHostingView: NSHostingView<AnyView> {
+final class FirstMouseHostingView: NSHostingView<AnyView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -471,7 +471,7 @@ private struct Switch: View {
     }
 }
 
-private struct VisualEffect: NSViewRepresentable {
+struct VisualEffect: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .popover
