@@ -297,7 +297,11 @@ enum WindowActivator {
         // alıp asıl işi burada yürütüyoruz. Öğe bulunduktan sonra geçerliliğini
         // korur; yazmak için uygulamanın önde olması gerekmez.
         let window = try await withWindow(pid: pid, title: title, frame: frame, order: order) { $0 }
+        try await place(window, to: target)
+    }
 
+    /// Bulunmuş bir pencereyi `target` karesine yerleştirir (bkz. `placeWindow`).
+    static func place(_ window: AXUIElement, to target: CGRect) async throws {
         // Tam ekran pencere konum/boyut yazmayı KABUL ETMEZ: macOS onu kendi
         // Space'inde yönetir ve yazım ya hata döner ya da `.success` dönüp
         // hiçbir şey yapmaz.
@@ -402,6 +406,46 @@ enum WindowActivator {
         throw WindowActionError.unsupported(
             tx("Pencere istenen konuma yerleşmedi; Stage Manager kareyi geri alıyor olabilir.", "The window didn't land where requested; Stage Manager may be moving it back.")
         )
+    }
+
+    /// Bulunmuş bir pencereyi öne alır, uygulamasını etkinleştirir (bkz. `raiseWindow`).
+    static func raise(_ window: AXUIElement, pid: pid_t) throws {
+        let app = try runningApplication(pid: pid)
+        _ = setAttribute(window, kAXMainAttribute, true as CFTypeRef)
+        _ = setAttribute(window, kAXFocusedAttribute, true as CFTypeRef)
+        _ = performAction(window, kAXRaiseAction)
+        if app.isHidden { app.unhide() }
+        try activate(app)
+    }
+
+    private typealias GetWindowID = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    /// Belgesiz `_AXUIElementGetWindow`: AX penceresinden CGWindowID. Bulunamazsa nil (başlık ve kareyle eşleşmeye düşülür).
+    private static let getWindowID: GetWindowID? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        .map { unsafeBitCast($0, to: GetWindowID.self) }
+
+    /// Uygulamanın AX pencereleri, CGWindowID'leriyle: üst üste aynı karede duran pencereler
+    /// (ör. iki Chrome penceresi) ancak böyle ayırt edilir.
+    static func windowElements(pid: pid_t) -> [CGWindowID: AXUIElement] {
+        guard isTrusted, let getWindowID else { return [:] }
+        let element = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(element, 0.3)
+        guard let windows = copyAttribute(element, kAXWindowsAttribute) as? [AXUIElement] else { return [:] }
+        var result: [CGWindowID: AXUIElement] = [:]
+        for window in windows {
+            var id: CGWindowID = 0
+            if getWindowID(window, &id) == .success, id != 0 { result[id] = window }
+        }
+        return result
+    }
+
+    /// Uygulamanın odaktaki penceresinin CGWindowID'si.
+    static func focusedWindowID(pid: pid_t) -> CGWindowID? {
+        guard isTrusted, let getWindowID else { return nil }
+        let element = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(element, 0.3)
+        guard let window = elementAttribute(element, kAXFocusedWindowAttribute) else { return nil }
+        var id: CGWindowID = 0
+        return getWindowID(window, &id) == .success && id != 0 ? id : nil
     }
 
     /// Pencereyi diğer pencerelerin ÜSTÜNE çıkarır.

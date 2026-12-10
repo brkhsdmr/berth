@@ -1049,3 +1049,23 @@ final class SoloModifierTests: XCTestCase {
         XCTAssertFalse(SoloModifierDetector(key: .off).key.keyCode != nil)
     }
 }
+
+final class WindowRegionTests: XCTestCase {
+    let right = CGRect(x: 960, y: 25, width: 960, height: 1100)
+
+    func testStackedWindowsShareRegion() {
+        let behind = CGRect(x: 970, y: 40, width: 930, height: 1060)
+        let left = CGRect(x: 0, y: 25, width: 960, height: 1100)
+        XCTAssertEqual(WindowRegion.members(of: right, in: [right, left, behind]), [0, 2])
+    }
+
+    func testSmallDialogInsideIsNotMember() {
+        let dialog = CGRect(x: 1200, y: 400, width: 400, height: 300)
+        XCTAssertFalse(WindowRegion.belongs(dialog, to: right))
+    }
+
+    func testFullScreenWindowIsNotMember() {
+        let full = CGRect(x: 0, y: 25, width: 1920, height: 1100)
+        XCTAssertFalse(WindowRegion.belongs(full, to: right))
+    }
+}

@@ -67,6 +67,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private var hotKey: GlobalHotKey?
     private var swapHotKey: GlobalHotKey?
     private let swapSoloKey = SoloKeyTrigger()
+    private let cycleSoloKey = SoloKeyTrigger()
     private var registeredShortcut: Shortcut?
     private var statusItem: NSStatusItem?
     private var observers: [NSObjectProtocol] = []
@@ -240,6 +241,13 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         swapSoloKey.isAllowed = { !Self.keyboardGrabberInFront }
         settings.onSwapSoloKeyChange = { [weak self] key in self?.swapSoloKey.configure(key: key) }
         swapSoloKey.configure(key: settings.swapSoloKey)
+        cycleSoloKey.action = { [weak self] in self?.cycleRegionWindows() }
+        cycleSoloKey.isAllowed = { [weak self] in
+            // Aynı tuş iki işe atanmışsa yer değiştirme kazanır.
+            !Self.keyboardGrabberInFront && self?.settings.cycleSoloKey != self?.settings.swapSoloKey
+        }
+        settings.onCycleSoloKeyChange = { [weak self] key in self?.cycleSoloKey.configure(key: key) }
+        cycleSoloKey.configure(key: settings.cycleSoloKey)
         settings.onShortcutChange = { [weak self] shortcut in
             guard let self else { return false }
             // Kısayol kapalıyken yalnızca kaydedilir; açılınca alınır.
@@ -409,69 +417,121 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         return false
     }
 
-    /// Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; sola gelen öne alınır.
-    func swapSideWindows() {
+    /// Ekrandaki sıradan bir pencere (önden arkaya sıralı listede).
+    private struct ScreenWindow {
+        let pid: pid_t
+        let id: CGWindowID
+        let frame: CGRect
+    }
+
+    /// Yer değiştirme ve katman geçişi için: odaktaki pencere, ekranı ve ekrandaki pencereler.
+    private func focusedLayout() -> (focused: ScreenWindow, area: CGRect, windows: [ScreenWindow])? {
         guard Permissions.accessibility else {
-            Toast.show(tx("Yer değiştirmek için Erişilebilirlik izni gerekiyor.", "Swapping windows needs Accessibility access."))
-            return
+            Toast.show(tx("Bunun için Erişilebilirlik izni gerekiyor.", "This needs Accessibility access."))
+            return nil
         }
         if isOpen { close(animated: false) }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ownPID,
-              let focused = WindowActivator.focusedWindow(pid: app.processIdentifier)
+              let focusedAX = WindowActivator.focusedWindow(pid: app.processIdentifier)
         else {
             Toast.show(tx("Odakta bir pencere yok.", "No window is focused."))
-            return
+            return nil
         }
-        let center = CGPoint(x: focused.frame.midX, y: focused.frame.midY)
-        guard let screen = NSScreen.screens.first(where: { CGDisplayBounds($0.displayID).contains(center) }) else { return }
-        let area = Self.cgVisibleFrame(screen)
-
-        // Önden arkaya ekrandaki sıradan pencereler; odaktaki pencere çıkarılır.
+        let focusedID = WindowActivator.focusedWindowID(pid: app.processIdentifier)
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var candidates: [(pid: pid_t, frame: CGRect)] = []
+        var windows: [ScreenWindow] = []
         for entry in info {
             guard entry[kCGWindowLayer as String] as? Int == 0,
                   let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
                   (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let number = entry[kCGWindowNumber as String] as? CGWindowID,
                   let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds)
             else { continue }
-            if pid == app.processIdentifier, Self.sameFrame(frame, focused.frame) { continue }
-            candidates.append((pid, frame))
+            windows.append(ScreenWindow(pid: pid, id: number, frame: frame))
         }
-        guard let index = SideSwap.partner(of: focused.frame, candidates: candidates.map(\.frame), workArea: area) else {
+        let focused = windows.first { $0.id == focusedID }
+            ?? windows.first { $0.pid == app.processIdentifier && Self.sameFrame($0.frame, focusedAX.frame) }
+            ?? ScreenWindow(pid: app.processIdentifier, id: 0, frame: focusedAX.frame)
+        let center = CGPoint(x: focused.frame.midX, y: focused.frame.midY)
+        guard let screen = NSScreen.screens.first(where: { CGDisplayBounds($0.displayID).contains(center) }) else { return nil }
+        return (focused, Self.cgVisibleFrame(screen), windows)
+    }
+
+    /// AX öğeleri, pencere kimliğiyle; uygulama başına bir kez sorulur.
+    private static func elements(for windows: [ScreenWindow]) -> [CGWindowID: AXUIElement] {
+        var result: [CGWindowID: AXUIElement] = [:]
+        for pid in Set(windows.map(\.pid)) {
+            result.merge(WindowActivator.windowElements(pid: pid)) { first, _ in first }
+        }
+        return result
+    }
+
+    /// Odaktaki pencerenin bölgesi ile ekranın öbür yarısındaki bölge yer değiştirir (ayara göre
+    /// yalnız üstteki pencereler). Katman sırası korunur, sola gelen bölgenin üstteki penceresi odakta.
+    func swapSideWindows() {
+        guard let layout = focusedLayout() else { return }
+        let focused = layout.focused
+        let others = layout.windows.filter { focused.id != 0 ? $0.id != focused.id : !Self.sameFrame($0.frame, focused.frame) }
+        guard let index = SideSwap.partner(of: focused.frame, candidates: others.map(\.frame), workArea: layout.area) else {
             Toast.show(tx("Bu ekranda yan yana iki pencere bulunamadı.", "No two side-by-side windows on this screen."))
             return
         }
-        let other = candidates[index]
-        let otherWindows = WindowActivator.accessibleWindows(pid: other.pid)
-        guard let otherOrder = otherWindows.firstIndex(where: { Self.sameFrame($0.frame, other.frame) }) else {
-            Toast.show(tx("Öbür pencereye erişilemedi.", "Couldn't reach the other window."))
-            return
-        }
-        let otherTitle = otherWindows[otherOrder].title
-        let focusedOrder = WindowActivator.accessibleWindows(pid: app.processIdentifier)
-            .firstIndex(where: { Self.sameFrame($0.frame, focused.frame) }) ?? 0
-        let focusedPID = app.processIdentifier
-        let focusedGoesLeft = other.frame.midX < focused.frame.midX
+        let partner = others[index]
+        let whole = settings.swapWholeRegion
+        // Önden arkaya: her bölgenin kendi sırası.
+        let ownGroup = whole
+            ? layout.windows.filter { $0.id == focused.id || (WindowRegion.belongs($0.frame, to: focused.frame) && !WindowRegion.belongs($0.frame, to: partner.frame)) }
+            : [focused]
+        let otherGroup = whole
+            ? layout.windows.filter { $0.id == partner.id || (WindowRegion.belongs($0.frame, to: partner.frame) && !WindowRegion.belongs($0.frame, to: focused.frame)) }
+            : [partner]
+        let elements = Self.elements(for: ownGroup + otherGroup)
+        let focusedGoesLeft = partner.frame.midX < focused.frame.midX
+        let fromFocused = focused.frame, fromPartner = partner.frame
 
         Task { @MainActor in
-            do {
-                try await WindowActivator.placeWindow(pid: focusedPID, title: focused.title, frame: focused.frame, order: focusedOrder, to: other.frame)
-                try await WindowActivator.placeWindow(pid: other.pid, title: otherTitle, frame: other.frame, order: otherOrder, to: focused.frame)
-                // Önce sağdaki, sonra soldaki öne: sola gelen odakta kalır.
-                if focusedGoesLeft {
-                    try await WindowActivator.raiseWindow(pid: other.pid, title: otherTitle, frame: focused.frame, order: otherOrder)
-                    try await WindowActivator.raiseWindow(pid: focusedPID, title: focused.title, frame: other.frame, order: focusedOrder)
-                } else {
-                    try await WindowActivator.raiseWindow(pid: focusedPID, title: focused.title, frame: other.frame, order: focusedOrder)
-                    try await WindowActivator.raiseWindow(pid: other.pid, title: otherTitle, frame: focused.frame, order: otherOrder)
-                }
-            } catch {
-                let reason = (error as? WindowActionError)?.description ?? String(describing: error)
-                Toast.show(reason)
+            var failures = 0
+            for window in ownGroup {
+                guard let element = elements[window.id] else { failures += 1; continue }
+                do { try await WindowActivator.place(element, to: fromPartner) } catch { failures += 1 }
             }
+            for window in otherGroup {
+                guard let element = elements[window.id] else { failures += 1; continue }
+                do { try await WindowActivator.place(element, to: fromFocused) } catch { failures += 1 }
+            }
+            // Taşımak katman sırasını değiştirmiyor; her pencereyi öne almak ise uygulama
+            // etkinleştirmeleri yüzünden sırayı karıştırıyordu (öndeki Chrome arkaya düştü).
+            // Yalnızca sola gelen bölgenin en üstteki penceresi odağa alınır.
+            let leftGroup = focusedGoesLeft ? ownGroup : otherGroup
+            if let top = leftGroup.first, let element = elements[top.id] {
+                try? WindowActivator.raise(element, pid: top.pid)
+            }
+            if failures > 0 {
+                Toast.show(tx("\(failures) pencere taşınamadı.", "\(failures) window(s) couldn't be moved."))
+            }
+        }
+    }
+
+    /// Odaktaki pencerenin bölgesinde en alttaki pencere öne alınır; tekrarlandıkça hepsi sırayla gelir.
+    func cycleRegionWindows() {
+        guard let layout = focusedLayout() else { return }
+        let focused = layout.focused
+        var stack = layout.windows.filter { $0.id == focused.id || WindowRegion.belongs($0.frame, to: focused.frame) }
+        if settings.cycleSameAppOnly { stack = stack.filter { $0.pid == focused.pid } }
+        guard stack.count > 1, let bottom = stack.last else {
+            Toast.show(tx("Bu bölgede başka pencere yok.", "No other window in this area."))
+            return
+        }
+        guard let element = WindowActivator.windowElements(pid: bottom.pid)[bottom.id] else {
+            Toast.show(tx("Pencereye erişilemedi.", "Couldn't reach the window."))
+            return
+        }
+        do {
+            try WindowActivator.raise(element, pid: bottom.pid)
+        } catch {
+            Toast.show((error as? WindowActionError)?.description ?? String(describing: error))
         }
     }
 

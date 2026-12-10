@@ -31,3 +31,28 @@ public enum SideSwap {
             && frame.width <= workArea.width * maximumWidthRatio
     }
 }
+
+/// Ekranın bir yarısında üst üste duran pencereler ("bölge"): yer değiştirmede birlikte taşınır,
+/// katman geçişinde sırayla öne alınır.
+public enum WindowRegion {
+    /// Kesişim, küçük pencerenin alanının en az bu kadarı olmalı.
+    public static let overlapRatio: CGFloat = 0.7
+    /// Küçük pencere büyüğün en az bu kadarı olmalı (içteki iletişim kutuları ve paletler sayılmaz).
+    public static let areaRatio: CGFloat = 0.6
+
+    /// `frames` önden arkaya sıralı; `anchor` ile aynı bölgedekilerin indeksleri, aynı sırayla.
+    public static func members(of anchor: CGRect, in frames: [CGRect]) -> [Int] {
+        frames.indices.filter { belongs(frames[$0], to: anchor) }
+    }
+
+    public static func belongs(_ frame: CGRect, to anchor: CGRect) -> Bool {
+        guard frame.width >= SideSwap.minimumSide, frame.height >= SideSwap.minimumSide else { return false }
+        let a = area(frame), b = area(anchor)
+        guard a > 0, b > 0, min(a, b) / max(a, b) >= areaRatio else { return false }
+        return area(frame.intersection(anchor)) >= overlapRatio * min(a, b)
+    }
+
+    private static func area(_ rect: CGRect) -> CGFloat {
+        rect.isNull || rect.isEmpty ? 0 : rect.width * rect.height
+    }
+}

@@ -26,6 +26,9 @@ final class AppSettings: ObservableObject {
         static let swapShortcut = "swapShortcut"
         static let swapShortcutEnabled = "swapShortcutEnabled"
         static let swapSoloKey = "swapSoloKey"
+        static let swapWholeRegion = "swapWholeRegion"
+        static let cycleSoloKey = "cycleSoloKey"
+        static let cycleSameAppOnly = "cycleSameAppOnly"
         static let fullScreenDock = "fullScreenDockEnabled"
         static let fullScreenDockInWindowsApp = "fullScreenDockInWindowsApp"
         static let fullScreenMenuBarInWindowsApp = "fullScreenMenuBarInWindowsApp"
@@ -310,6 +313,22 @@ final class AppSettings: ObservableObject {
         }
     }
     var onSwapSoloKeyChange: ((SoloModifierKey) -> Void)?
+    /// Yer değiştirirken bölgedeki tüm pencereler mi (üst üste duranlar), yalnız üstteki mi.
+    @Published var swapWholeRegion: Bool {
+        didSet { UserDefaults.standard.set(swapWholeRegion, forKey: Key.swapWholeRegion) }
+    }
+    /// Tek başına basılınca bölgedeki pencereler arasında geçen değiştirici tuş.
+    @Published var cycleSoloKey: SoloModifierKey {
+        didSet {
+            UserDefaults.standard.set(cycleSoloKey.rawValue, forKey: Key.cycleSoloKey)
+            onCycleSoloKeyChange?(cycleSoloKey)
+        }
+    }
+    var onCycleSoloKeyChange: ((SoloModifierKey) -> Void)?
+    /// Katman geçişi yalnızca odaktaki uygulamanın pencereleri arasında mı.
+    @Published var cycleSameAppOnly: Bool {
+        didSet { UserDefaults.standard.set(cycleSameAppOnly, forKey: Key.cycleSameAppOnly) }
+    }
     var onSwapShortcutChange: ((Shortcut) -> Bool)?
     var onSwapShortcutEnabledChange: ((Bool) -> Void)?
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -396,6 +415,9 @@ final class AppSettings: ObservableObject {
         }
         swapShortcutEnabled = defaults.object(forKey: Key.swapShortcutEnabled) as? Bool ?? true
         swapSoloKey = defaults.string(forKey: Key.swapSoloKey).flatMap(SoloModifierKey.init(rawValue:)) ?? .off
+        swapWholeRegion = defaults.object(forKey: Key.swapWholeRegion) as? Bool ?? true
+        cycleSoloKey = defaults.string(forKey: Key.cycleSoloKey).flatMap(SoloModifierKey.init(rawValue:)) ?? .off
+        cycleSameAppOnly = defaults.object(forKey: Key.cycleSameAppOnly) as? Bool ?? false
     }
 
     func setSwapShortcut(_ next: Shortcut) -> Bool {
@@ -715,10 +737,22 @@ private struct OpenTab: View {
                 Picker(tx("Tek tuşla", "Single key"), selection: $settings.swapSoloKey) {
                     ForEach(SoloModifierKey.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                Picker(tx("Yer değiştirirken", "When swapping"), selection: $settings.swapWholeRegion) {
+                    Text(tx("Bölgedeki tüm pencereler", "All windows in the area")).tag(true)
+                    Text(tx("Yalnız üstteki pencere", "Only the top window")).tag(false)
+                }
+                Picker(tx("Bölgede katman geçişi (tek tuş)", "Cycle layers in the area (single key)"), selection: $settings.cycleSoloKey) {
+                    ForEach(SoloModifierKey.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker(tx("Geçişe dahil", "Cycle through"), selection: $settings.cycleSameAppOnly) {
+                    Text(tx("Bölgedeki tüm uygulamalar", "All apps in the area")).tag(false)
+                    Text(tx("Yalnız odaktaki uygulama", "Only the focused app")).tag(true)
+                }
+                .disabled(settings.cycleSoloKey == .off)
             } header: {
                 Text(tx("Yan yana pencereler", "Side-by-side windows"))
             } footer: {
-                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The single key works when tapped on its own; typing characters with it doesn't trigger it. Both are off while Windows App is in front, so the keys go to Windows."))
+                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Bölge, ekranın o yarısında üst üste duran pencerelerdir. Katman geçişi bölgedeki en alttaki pencereyi öne alır; tekrarlandıkça hepsi sırayla gelir. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Microsoft klavyede AltGr, Ctrl/⌘ eşlemesine göre sağ ⌃ olabilir. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The area is the windows stacked on that half of the screen. Cycling brings the bottom window of the area to the front; repeat to go through them all. The single key works when tapped on its own; typing characters with it doesn't trigger it. On a Microsoft keyboard AltGr may act as right ⌃, depending on your modifier mapping. Both are off while Windows App is in front, so the keys go to Windows."))
                     .font(.callout).foregroundStyle(.secondary)
             }
 
