@@ -465,13 +465,14 @@ final class DockPreviewController {
         let visible = screen.visibleFrame
         // Konum simgenin gerçek yerinden gelir: tam ekranda visibleFrame Dock'u dışarıda bırakmaz,
         // ona göre yerleşen panel açılan Dock'un üstüne binerdi.
-        let gap: CGFloat = 14
+        let gap: CGFloat = 10
         var origin: CGPoint
         switch orientation {
+        // Yan Dock'ta panelin üstü simgenin üstüyle aynı hizada: ortalanınca simgenin çok üstüne taşıyordu.
         case "right":
-            origin = CGPoint(x: iconRect.minX - size.width - gap, y: iconRect.midY - size.height / 2)
+            origin = CGPoint(x: iconRect.minX - size.width - gap, y: iconRect.maxY - size.height)
         case "left":
-            origin = CGPoint(x: iconRect.maxX + gap, y: iconRect.midY - size.height / 2)
+            origin = CGPoint(x: iconRect.maxX + gap, y: iconRect.maxY - size.height)
         default:
             origin = CGPoint(x: iconRect.midX - size.width / 2, y: iconRect.maxY + gap)
         }
@@ -552,18 +553,20 @@ final class DockPreviewView: NSView {
     private var hoveredHeader: DockAppAction?
     private var pressedHeader: DockAppAction?
     private var actionHint: CATextLayer?
+    /// Başlıktaki uygulama adı; düğme açıklaması görünürken gizlenir (ikisi aynı yeri paylaşır).
+    private var headerTitle: CATextLayer?
     private var shownApp: SceneApp?
     private var hoveredIndex: Int?
     private var scale: CGFloat = 2
     private var trackingArea: NSTrackingArea?
     private var pressedIndex: Int?
 
-    private static let cardWidth: CGFloat = 200
-    private static let imageHeight: CGFloat = 124
-    private static let captionHeight: CGFloat = 36
-    private static let gap: CGFloat = 8
-    private static let padding: CGFloat = 10
-    private static let header: CGFloat = 34
+    private static let cardWidth: CGFloat = 168
+    private static let imageHeight: CGFloat = 100
+    private static let captionHeight: CGFloat = 30
+    private static let gap: CGFloat = 6
+    private static let padding: CGFloat = 8
+    private static let header: CGFloat = 30
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -592,6 +595,7 @@ final class DockPreviewView: NSView {
         hoveredHeader = nil
         pressedHeader = nil
         actionHint = nil
+        headerTitle = nil
         shownApp = nil
         layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
     }
@@ -664,29 +668,26 @@ final class DockPreviewView: NSView {
 
     private func buildHeader(_ app: SceneApp, width: CGFloat, hidden: Int) {
         let icon = CALayer()
-        icon.frame = CGRect(x: Self.padding + 2, y: 8, width: 20, height: 20)
-        var rect = CGRect(x: 0, y: 0, width: 20 * scale, height: 20 * scale)
+        icon.frame = CGRect(x: Self.padding + 2, y: 6, width: 18, height: 18)
+        var rect = CGRect(x: 0, y: 0, width: 18 * scale, height: 18 * scale)
         icon.contents = app.icon.cgImage(forProposedRect: &rect, context: nil, hints: nil)
         icon.contentsGravity = .resizeAspect
         layer?.addSublayer(icon)
 
         let suffix = hidden > 0 ? "  +\(hidden)" : ""
-        let title = label(app.name + suffix, font: .systemFont(ofSize: 13, weight: .semibold), color: .white)
+        let title = label(app.name + suffix, font: .systemFont(ofSize: 12.5, weight: .semibold), color: .white)
         let actions = Self.actions(for: app)
-        let buttonSize: CGFloat = 26
+        let buttonSize: CGFloat = 24
         let buttonsWidth = CGFloat(actions.count) * buttonSize + CGFloat(max(actions.count - 1, 0)) * 2
-        let hintWidth: CGFloat = 50
-        title.frame = CGRect(
-            x: Self.padding + 28,
-            y: 9,
-            width: max(40, width - 2 * Self.padding - 30 - buttonsWidth - hintWidth),
-            height: 18
-        )
+        // Ad, düğmelere kadar uzanır; düğme açıklaması aynı yerde ve o sırada ad gizlenir.
+        let titleRect = CGRect(x: Self.padding + 26, y: 7, width: max(40, width - 2 * Self.padding - 30 - buttonsWidth), height: 17)
+        title.frame = titleRect
         layer?.addSublayer(title)
+        headerTitle = title
 
         var x = width - Self.padding - buttonsWidth
         let hint = label("", font: .systemFont(ofSize: 11.5, weight: .medium), color: NSColor(calibratedWhite: 1, alpha: 0.7))
-        hint.frame = CGRect(x: x - hintWidth - 4, y: 10, width: hintWidth, height: 16)
+        hint.frame = titleRect.offsetBy(dx: 0, dy: 1)
         hint.alignmentMode = .right
         layer?.addSublayer(hint)
         actionHint = hint
@@ -694,7 +695,7 @@ final class DockPreviewView: NSView {
         let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
             .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
         for action in actions {
-            let rect = CGRect(x: x, y: 5, width: buttonSize, height: buttonSize)
+            let rect = CGRect(x: x, y: 3, width: buttonSize, height: buttonSize)
             let button = CALayer()
             button.frame = rect
             button.cornerRadius = buttonSize / 2
@@ -743,6 +744,7 @@ final class DockPreviewView: NSView {
         } else {
             actionHint?.string = nil
         }
+        headerTitle?.isHidden = next != nil
         CATransaction.commit()
         hoveredHeader = next
     }
@@ -787,15 +789,15 @@ final class DockPreviewView: NSView {
         }
         layer?.addSublayer(image)
 
-        let title = label(window.displayName(appName: app.name, windowCount: app.windows.count), font: .systemFont(ofSize: 11.5, weight: .medium), color: .white)
-        title.frame = CGRect(x: frame.minX + 2, y: area.maxY + 4, width: frame.width - 4, height: 15)
+        let title = label(window.displayName(appName: app.name, windowCount: app.windows.count), font: .systemFont(ofSize: 11, weight: .medium), color: .white)
+        title.frame = CGRect(x: frame.minX + 2, y: area.maxY + 3, width: frame.width - 4, height: 14)
         layer?.addSublayer(title)
 
-        let place = label(window.badge, font: .systemFont(ofSize: 10.5), color: NSColor(calibratedWhite: 1, alpha: 0.6))
-        place.frame = CGRect(x: frame.minX + 2, y: area.maxY + 19, width: frame.width - 4, height: 14)
+        let place = label(window.badge, font: .systemFont(ofSize: 10), color: NSColor(calibratedWhite: 1, alpha: 0.6))
+        place.frame = CGRect(x: frame.minX + 2, y: area.maxY + 16, width: frame.width - 4, height: 13)
         layer?.addSublayer(place)
 
-        let side: CGFloat = 22
+        let side: CGFloat = 20
         let closeRect = CGRect(x: fitted.maxX - side - 5, y: fitted.minY + 5, width: side, height: side)
         let close = CALayer()
         close.frame = closeRect
