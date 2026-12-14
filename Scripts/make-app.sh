@@ -25,9 +25,10 @@ fi
 
 swift build -c "$CONFIG"
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
-APP="$ROOT/build/$APP_NAME.app"
+# ".noindex" klasörü Spotlight dışında kalır: aramada kurulu olanın yanında ikinci bir Berth görünmesin.
+APP="$ROOT/build/app.noindex/$APP_NAME.app"
 
-rm -rf "$APP"
+rm -rf "$APP" "$ROOT/build/$APP_NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/$EXE" "$APP/Contents/MacOS/$EXE"
 # Uyku yardımcısı (SMAppService.daemon): program ve launchd tanımı.

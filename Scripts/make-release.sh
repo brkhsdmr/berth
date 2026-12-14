@@ -29,7 +29,7 @@ PLIST="$ROOT/Resources/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(date +%Y%m%d%H%M)" "$PLIST"
 
 BERTH_INSTALL_DIR="" BERTH_SIGN_IDENTITY="$IDENTITY" ./Scripts/make-app.sh release
-APP="$ROOT/build/$APP_NAME.app"
+APP="$ROOT/build/app.noindex/$APP_NAME.app"
 
 # Hardened runtime ve güvenli zaman damgası onay için şart.
 codesign --force --options runtime --timestamp --sign "$IDENTITY" --identifier io.github.brkhsdmr.berth.sleephelper "$APP/Contents/MacOS/BerthSleepHelper"
