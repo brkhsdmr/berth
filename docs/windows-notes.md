@@ -28,6 +28,7 @@ Sahnede: önizleme köşesinde sola/sağa yaslama, ekranı kapla, görev çubuğ
 - `windows/src/core`: yerleşim kuralları, platform bağımsız. `windows/tests/core_tests.cpp` Mac'te de derlenir.
 - `windows/src/app/vdesktop`: belgesiz sanal masaüstü arayüzü, yalnızca burada. Kimlikler değişirse şerit kaybolur, uygulama çalışır.
 - `windows/src/app/source`: pencere ve masaüstü listesi.
+- `windows/src/app/gpu`: iki sahne penceresinin ortak ekran kartı aygıtı ve çizim yüzeyleri.
 - `windows/src/app/main`: arka pencere zemini çizer ve önizlemeleri taşır, ön pencere önizlemelerin üstündeki öğeleri çizer ve fareyi alır.
 
 ## Sahnede kaydırma ve sıralama
@@ -38,6 +39,21 @@ Davranış Mac'teki gibidir (docs/mac-notes.md). Windows'a özgü olanlar:
 - **Yerler iki uzayda.** `Tile.page` ve `Hit.page` sayfa uzayında, `target` ve `rect` görünen yerdir; `applyScroll` ikisini eşitler. Mevcut fare kodu görünen yerle çalışmaya devam eder.
 - **Akıcılık.** Tekerlek hedefi değiştirir, 15 ms'lik zamanlayıcı yumuşatır. Bulanık duvar kağıdı bir kez çizilip saklanır, yoksa her karede yeniden hesaplanırdı.
 - **Sürükleme.** Önizleme şeritte bir masaüstüne bırakılırsa pencere taşınır, hücrelerin arasına bırakılırsa sıra değişir. Etiket ve boş hücre yalnızca sıralar.
+
+## Çizim ve açılış hızı
+
+- **Ön pencere ekran kartında kalır.** Eskiden katmanlı pencereydi: her vurguda, harfte ve kaydırma karesinde tüm ekran belleğe çizilip `UpdateLayeredWindow` ile kopyalanıyordu. Artık `WS_EX_NOREDIRECTIONBITMAP` ve DirectComposition kullanır.
+- **Arka pencere kopyalamalı sunumda kalır** (`DXGI_SWAP_EFFECT_DISCARD`): DWM önizlemeleri pencerenin kendi yüzeyinin üstüne biner, `ID2D1HwndRenderTarget` da böyle sunuyordu.
+- **Açılış hazır görüntüyle başlar.** Duvar kağıdı 640 piksele küçültülüp saklanır, simgeler ve uygulama adları da durur. Duvar kağıdının dosyası değişirse yeniden okunur.
+- **Bellek.** Ekran boyutundaki yüzeyler kapanınca, aygıt 10 dakika kullanılmayınca bırakılır.
+
+Ölçüm (Ryzen 5 5500, RTX 4060, 3840×2400 duvar kağıdı, SSH oturumunda, sunum hariç; ortanca):
+
+| | Eski | Yeni |
+|---|---|---|
+| Ön kare, 1920×1200 | 9,3 ms | 0,5 ms |
+| Ön kare, 3840×2160 | 29,3 ms | 0,5 ms |
+| Bulanık zemin, açılış başına | 40 ms | 0,4 ms |
 
 ## Dokunmatik yüzey ve uygulama pencereleri
 

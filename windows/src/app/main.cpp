@@ -27,6 +27,7 @@
 #include "../core/gesture.h"
 #include "../core/layout.h"
 #include "demo.h"
+#include "gpu.h"
 #include "icon.h"
 #include "layouts.h"
 #include "remote.h"
@@ -57,6 +58,7 @@ namespace {
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kToggleMessage = WM_APP + 2;
+constexpr UINT kDeviceLostMessage = WM_APP + 3;
 constexpr UINT kTrayOpen = 1, kTrayQuit = 2, kTraySettings = 3, kTraySaveLayout = 4;
 constexpr UINT kTrayRestoreBase = 100, kTrayDeleteBase = 200;
 constexpr int kHotKeyId = 1;
@@ -71,11 +73,17 @@ constexpr UINT_PTR kTaskbarTimer = 3;
 constexpr UINT_PTR kMinimizeTimer = 4;
 constexpr UINT_PTR kLayoutRetryTimer = 5;
 constexpr UINT_PTR kScrollTimer = 6;
+constexpr UINT_PTR kIdleTimer = 7;
 /// Çalışma düzeni kısayolları bu kimlikten başlar.
 constexpr int kLayoutHotKeyBase = 100;
 constexpr int kActionCount = 5; // Sola, sağa, ekranı kapla, küçült, kapat.
 constexpr int kCloseAction = kActionCount - 1;
 constexpr int kAnimationMs = 220;
+/// Duvar kağıdı bu uzun kenara küçültülüp saklanır (yaklaşık 1 MB). Zemin zaten bulanık, şeritteki
+/// kartlar da bundan küçük; tam boyu her açılışta çözmek 4K bir dosyada yaklaşık 50 ms sürüyordu.
+constexpr UINT kWallpaperPixels = 640;
+/// Sahne bu süre açılmazsa ekran kartı aygıtı bırakılır: aygıtı kurmak yaklaşık 120 ms, elde tutmak 95 MB (ölçüldü).
+constexpr UINT kIdleMs = 10 * 60 * 1000;
 
 const wchar_t* kToggleEvent = L"Local\\Berth.Toggle";
 const wchar_t* kQuitEvent = L"Local\\Berth.Quit";
@@ -305,10 +313,20 @@ private:
     ComPtr<ID2D1Factory1> d2d_;
     ComPtr<IDWriteFactory> dwrite_;
     ComPtr<IWICImagingFactory> wic_;
-    ComPtr<ID2D1HwndRenderTarget> backTarget_;
+    SceneGpu gpu_;
+    SceneSurface backSurface_, frontSurface_;
+    void present(SceneSurface& surface);
+    void releaseSurfaces();
     ComPtr<IDWriteTextFormat> labelFormat_, smallFormat_, hintFormat_;
-    ComPtr<IWICFormatConverter> wallpaperSource_;
-    std::map<std::wstring, ComPtr<ID2D1Bitmap>> backIcons_;
+    /// Küçültülmüş duvar kağıdı; dosya değişmedikçe kapanınca da durur.
+    ComPtr<IWICBitmap> wallpaperSource_;
+    std::wstring wallpaperKey_;
+    /// Saklanan görüntünün asıl dosyaya oranı: bulanıklık asıl boydaki kadar görünsün.
+    float wallpaperRatio_ = 1;
+    /// Uygulama simgeleri; kapanınca da durur (simge başına yaklaşık 4 KB).
+    std::map<std::wstring, ComPtr<IWICBitmap>> iconSources_;
+    /// Ekran kartındaki kopyalar, yalnızca sahne açıkken.
+    std::map<std::wstring, ComPtr<ID2D1Bitmap>> backIcons_, resultIcons_;
     ComPtr<ID2D1Bitmap> wallpaperBitmap_;
     /// Bulanıklaştırma her karede yapılmaz: kaydırma akıcı kalır.
     ComPtr<ID2D1Bitmap> blurredBackdrop_;
@@ -355,7 +373,7 @@ bool App::start(HINSTANCE instance) {
     control_ = CreateWindowExW(0, wc.lpszClassName, L"Berth", WS_POPUP, 0, 0, 0, 0, HWND_MESSAGE, nullptr, instance, nullptr);
     DWORD tool = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
     back_ = CreateWindowExW(tool | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
-    front_ = CreateWindowExW(tool | WS_EX_LAYERED, wc.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
+    front_ = CreateWindowExW(tool | WS_EX_NOREDIRECTIONBITMAP, wc.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
 
     // Varsayılan Alt+Shift+Space: Alt+Space Windows'ta sistem menüsü; Mac'teki kısayolun aynısı.
     settings_ = Settings::load();
@@ -373,6 +391,10 @@ bool App::start(HINSTANCE instance) {
                   {[this](const SceneWindow& w) { activate(w); }, [this] { return isOpen_; }});
     // Görev çubuğu izleme: imleç görev çubuğunda değilken her turda yalnızca bir konum okuması.
     SetTimer(control_, kTaskbarTimer, 60, nullptr);
+    // İlk açılış da beklemesin.
+    loadWallpaper();
+    gpu_.ensure(d2d_.Get());
+    SetTimer(control_, kIdleTimer, kIdleMs, nullptr);
     return true;
 }
 
@@ -670,6 +692,9 @@ void App::touchInput(LPARAM input) {
 }
 
 void App::open(HWND focus) {
+    // Çizilemeyen sahne ekranı görünmez bir pencereyle kaplardı.
+    if (!gpu_.ensure(d2d_.Get())) return;
+    SetTimer(control_, kIdleTimer, kIdleMs, nullptr); // Süre baştan başlar.
     preview_.hide();
     POINT cursor;
     GetCursorPos(&cursor);
@@ -724,13 +749,13 @@ void App::open(HWND focus) {
     SetWindowPos(back_, HWND_TOPMOST, area_.left, area_.top, width_, height_, SWP_NOACTIVATE);
     SetWindowPos(front_, HWND_TOPMOST, area_.left, area_.top, width_, height_, SWP_NOACTIVATE);
 
-    backTarget_.Reset();
-    backIcons_.clear();
-    wallpaperBitmap_.Reset();
-    blurredBackdrop_.Reset();
-    d2d_->CreateHwndRenderTarget(
-        D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
-        D2D1::HwndRenderTargetProperties(back_, D2D1::SizeU(width_, height_)), backTarget_.GetAddressOf());
+    releaseSurfaces();
+    if (!backSurface_.create(gpu_, back_, UINT(width_), UINT(height_), SceneSurface::Kind::Opaque) ||
+        !frontSurface_.create(gpu_, front_, UINT(width_), UINT(height_), SceneSurface::Kind::Transparent)) {
+        releaseSurfaces();
+        snapshot_ = {};
+        return;
+    }
 
     float base = float(scale_);
     dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13 * base, text::locale(), labelFormat_.ReleaseAndGetAddressOf());
@@ -797,23 +822,37 @@ void App::close() {
     ShowWindow(front_, SW_HIDE);
     ShowWindow(back_, SW_HIDE);
 
-    // Gün boyu arka planda duran uygulama: kapalıyken ekran boyutlu görüntüleri tutmaz.
-    // Ön pencerenin katmanı da boş bir kareye indirilir, yoksa pencere sistemi onu saklar.
-    backIcons_.clear();
-    wallpaperBitmap_.Reset();
-    blurredBackdrop_.Reset();
-#ifdef DEBUG
-    skeletons_.clear();
-#endif
-    backTarget_.Reset();
-    wallpaperSource_.Reset();
+    // Gün boyu arka planda duran uygulama: kapalıyken ekran boyutlu görüntüleri tutmaz, ekran kartı
+    // aygıtını da `kIdleMs` sonra bırakır.
+    // Duvar kağıdının küçüğü ve simgeler durur: toplamı birkaç MB, yeniden okumak açılışı bekletiyordu.
+    releaseSurfaces();
+    gpu_.trim();
     snapshot_ = {};
     hits_.clear();
     strip_.clear();
     placed_.clear();
     SetWindowPos(back_, nullptr, 0, 0, 1, 1, SWP_NOACTIVATE | SWP_NOZORDER);
     SetWindowPos(front_, nullptr, 0, 0, 1, 1, SWP_NOACTIVATE | SWP_NOZORDER);
-    SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1));
+    SetTimer(control_, kIdleTimer, kIdleMs, nullptr);
+}
+
+/// Ekran boyutundaki yüzeyleri ve ekran kartındaki görüntüleri bırakır.
+void App::releaseSurfaces() {
+    backIcons_.clear();
+    resultIcons_.clear();
+    wallpaperBitmap_.Reset();
+    blurredBackdrop_.Reset();
+#ifdef DEBUG
+    skeletons_.clear();
+#endif
+    backSurface_.release();
+    frontSurface_.release();
+}
+
+/// Kareyi gösterir. Aygıt kaybolduysa (sürücü yenilendi) sahne kapanır, sonraki açılış yenisini kurar.
+/// Kapatma sıraya konur: çağıranlar çizimden sonra sahnenin durumunu kullanmaya devam ediyor.
+void App::present(SceneSurface& surface) {
+    if (!surface.present()) PostMessageW(control_, kDeviceLostMessage, 0, 0);
 }
 
 void App::layout() {
@@ -1158,35 +1197,60 @@ void App::stepAnimation() {
     if (done) KillTimer(control_, kAnimationTimer);
 }
 
+/// Dosya değişmediyse saklanan küçük görüntü kullanılır; açılışta yalnızca dosyanın tarihine bakılır.
 void App::loadWallpaper() {
-    wallpaperSource_.Reset();
     wchar_t path[MAX_PATH]{};
-    if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) || !path[0] || !wic_) return;
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) || !path[0] || !wic_ ||
+        !GetFileAttributesExW(path, GetFileExInfoStandard, &info)) {
+        wallpaperSource_.Reset();
+        wallpaperKey_.clear();
+        return;
+    }
+    std::wstring key = std::wstring(path) + L'|' + std::to_wstring(info.ftLastWriteTime.dwHighDateTime) + L'|' +
+                       std::to_wstring(info.ftLastWriteTime.dwLowDateTime) + L'|' + std::to_wstring(info.nFileSizeLow);
+    if (wallpaperSource_ && key == wallpaperKey_) return;
+    wallpaperSource_.Reset();
+    wallpaperKey_.clear();
+
     ComPtr<IWICBitmapDecoder> decoder;
     if (FAILED(wic_->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf()))) return;
     ComPtr<IWICBitmapFrameDecode> frame;
-    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return;
+    UINT width = 0, height = 0;
+    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(frame->GetSize(&width, &height)) || !width || !height) return;
+    const double ratio = std::min(1.0, double(kWallpaperPixels) / std::max(width, height));
+    ComPtr<IWICBitmapScaler> scaler;
     ComPtr<IWICFormatConverter> converter;
-    wic_->CreateFormatConverter(converter.GetAddressOf());
-    if (SUCCEEDED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut)))
-        wallpaperSource_ = converter;
+    if (FAILED(wic_->CreateBitmapScaler(scaler.GetAddressOf())) || FAILED(wic_->CreateFormatConverter(converter.GetAddressOf()))) return;
+    // Küçültme çözücüden hemen sonra: JPEG çözücü doğrudan küçük boyda çözebiliyor.
+    if (FAILED(scaler->Initialize(frame.Get(), std::max(1u, UINT(width * ratio)), std::max(1u, UINT(height * ratio)), WICBitmapInterpolationModeFant)) ||
+        FAILED(converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut)) ||
+        FAILED(wic_->CreateBitmapFromSource(converter.Get(), WICBitmapCacheOnLoad, wallpaperSource_.ReleaseAndGetAddressOf()))) return;
+    wallpaperRatio_ = float(ratio);
+    wallpaperKey_ = key;
 }
 
 ID2D1Bitmap* App::iconFor(ID2D1RenderTarget* rt, const std::wstring& path, std::map<std::wstring, ComPtr<ID2D1Bitmap>>& cache) {
     auto found = cache.find(path);
     if (found != cache.end()) return found->second.Get();
-    ComPtr<ID2D1Bitmap> bitmap;
-    SHFILEINFOW info{};
-    if (SHGetFileInfoW(path.c_str(), 0, &info, sizeof info, SHGFI_ICON | SHGFI_LARGEICON) && info.hIcon && wic_) {
-        ComPtr<IWICBitmap> source;
-        if (SUCCEEDED(wic_->CreateBitmapFromHICON(info.hIcon, source.GetAddressOf()))) {
+    auto source = iconSources_.find(path);
+    if (source == iconSources_.end()) {
+        ComPtr<IWICBitmap> loaded;
+        SHFILEINFOW info{};
+        if (SHGetFileInfoW(path.c_str(), 0, &info, sizeof info, SHGFI_ICON | SHGFI_LARGEICON) && info.hIcon && wic_) {
+            ComPtr<IWICBitmap> raw;
             ComPtr<IWICFormatConverter> converter;
-            wic_->CreateFormatConverter(converter.GetAddressOf());
-            if (SUCCEEDED(converter->Initialize(source.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut)))
-                rt->CreateBitmapFromWicBitmap(converter.Get(), bitmap.GetAddressOf());
+            if (SUCCEEDED(wic_->CreateBitmapFromHICON(info.hIcon, raw.GetAddressOf())) &&
+                SUCCEEDED(wic_->CreateFormatConverter(converter.GetAddressOf())) &&
+                SUCCEEDED(converter->Initialize(raw.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut)))
+                wic_->CreateBitmapFromSource(converter.Get(), WICBitmapCacheOnLoad, loaded.GetAddressOf());
+            DestroyIcon(info.hIcon);
         }
-        DestroyIcon(info.hIcon);
+        // Okunamayan simge saklanmaz: sonraki açılışta yeniden denenir.
+        if (loaded) source = iconSources_.emplace(path, loaded).first;
     }
+    ComPtr<ID2D1Bitmap> bitmap;
+    if (source != iconSources_.end()) rt->CreateBitmapFromWicBitmap(source->second.Get(), bitmap.GetAddressOf());
     cache[path] = bitmap;
     return bitmap.Get();
 }
@@ -1203,7 +1267,7 @@ void App::drawText(ID2D1RenderTarget* rt, const std::wstring& text, const Rect& 
 }
 
 void App::renderBack() {
-    ID2D1HwndRenderTarget* rt = backTarget_.Get();
+    ID2D1DeviceContext* rt = backSurface_.context();
     if (!rt) return;
     // Çipler çizilirken konumları ölçülür; yeniden çizimde iki kez eklenmesin.
     hits_.erase(std::remove_if(hits_.begin(), hits_.end(), [](const Hit& h) { return h.kind == HitKind::Chip; }), hits_.end());
@@ -1212,34 +1276,29 @@ void App::renderBack() {
     const double s = scale_;
     const float screenW = float(width_), screenH = float(height_);
 
-    ComPtr<ID2D1DeviceContext> dc;
-    rt->QueryInterface(IID_PPV_ARGS(&dc));
-    if (wallpaperSource_ && dc && !blurredBackdrop_) {
-        if (!wallpaperBitmap_) dc->CreateBitmapFromWicBitmap(wallpaperSource_.Get(), wallpaperBitmap_.GetAddressOf());
-        ID2D1Bitmap* wallpaper = wallpaperBitmap_.Get();
+    if (wallpaperSource_ && !wallpaperBitmap_) rt->CreateBitmapFromWicBitmap(wallpaperSource_.Get(), wallpaperBitmap_.GetAddressOf());
+    if (wallpaperBitmap_ && !blurredBackdrop_) {
+        // Küçük görüntüde bulanıklaştırılır, ekrana büyütülerek çizilir: bulanık zeminde fark görünmez.
         ComPtr<ID2D1BitmapRenderTarget> layer;
         ComPtr<ID2D1DeviceContext> layerContext;
-        if (wallpaper && SUCCEEDED(rt->CreateCompatibleRenderTarget(D2D1::SizeF(screenW, screenH), layer.GetAddressOf())) &&
-            SUCCEEDED(layer->QueryInterface(IID_PPV_ARGS(&layerContext)))) {
-            ComPtr<ID2D1Effect> blur;
-            if (SUCCEEDED(layerContext->CreateEffect(CLSID_D2D1GaussianBlur, blur.GetAddressOf()))) {
-                blur->SetInput(0, wallpaper);
-                blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, float(22 * s));
-                blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
-                D2D1_SIZE_F size = wallpaper->GetSize();
-                // Ekranı doldur: duvar kağıdı en-boy oranı korunur.
-                float zoom = std::max(screenW / size.width, screenH / size.height);
-                layerContext->BeginDraw();
-                layerContext->SetTransform(D2D1::Matrix3x2F::Scale(zoom, zoom) *
-                                           D2D1::Matrix3x2F::Translation((screenW - size.width * zoom) / 2, (screenH - size.height * zoom) / 2));
-                layerContext->DrawImage(blur.Get());
-                layerContext->SetTransform(D2D1::Matrix3x2F::Identity());
-                layerContext->EndDraw();
-                layer->GetBitmap(blurredBackdrop_.GetAddressOf());
-            }
+        ComPtr<ID2D1Effect> blur;
+        if (SUCCEEDED(rt->CreateCompatibleRenderTarget(wallpaperBitmap_->GetSize(), layer.GetAddressOf())) &&
+            SUCCEEDED(layer.As(&layerContext)) && SUCCEEDED(layerContext->CreateEffect(CLSID_D2D1GaussianBlur, blur.GetAddressOf()))) {
+            blur->SetInput(0, wallpaperBitmap_.Get());
+            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, float(22 * s) * wallpaperRatio_);
+            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+            layerContext->BeginDraw();
+            layerContext->DrawImage(blur.Get());
+            if (SUCCEEDED(layerContext->EndDraw())) layer->GetBitmap(blurredBackdrop_.GetAddressOf());
         }
     }
-    if (blurredBackdrop_) rt->DrawBitmap(blurredBackdrop_.Get(), D2D1::RectF(0, 0, screenW, screenH));
+    if (blurredBackdrop_) {
+        // Ekranı doldur: duvar kağıdı en-boy oranı korunur.
+        const D2D1_SIZE_F size = blurredBackdrop_->GetSize();
+        const float zoom = std::max(screenW / size.width, screenH / size.height);
+        const float w = size.width * zoom, h = size.height * zoom;
+        rt->DrawBitmap(blurredBackdrop_.Get(), D2D1::RectF((screenW - w) / 2, (screenH - h) / 2, (screenW + w) / 2, (screenH + h) / 2));
+    }
 
     ComPtr<ID2D1SolidColorBrush> white, soft, faint, dim, accent, line;
     rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), white.GetAddressOf());
@@ -1453,26 +1512,15 @@ void App::renderBack() {
         }
     }
     rt->PopAxisAlignedClip();
-    rt->EndDraw();
+    present(backSurface_);
 }
 
 void App::renderFront() {
-    // Tüm ekran yarı saydam olmayan bir tuval: fare olayları için alfa en az 1.
-    BITMAPINFO bi{};
-    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width_, -height_, 1, 32, BI_RGB};
-    void* bits = nullptr;
-    HDC screen = GetDC(nullptr);
-    HDC mem = CreateCompatibleDC(screen);
-    HBITMAP dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    HGDIOBJ old = SelectObject(mem, dib);
-
-    ComPtr<ID2D1DCRenderTarget> rt;
-    auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-    if (SUCCEEDED(d2d_->CreateDCRenderTarget(&props, rt.GetAddressOf()))) {
-        RECT all{0, 0, width_, height_};
-        rt->BindDC(mem, &all);
+    // Saydam katman: yalnızca öğelerin kendisi çizilir, altındaki önizlemelerle birleştirmeyi DWM yapar.
+    ComPtr<ID2D1DeviceContext> rt = frontSurface_.context();
+    if (rt) {
         rt->BeginDraw();
-        rt->Clear(D2D1::ColorF(0, 0, 0, 1.0f / 255));
+        rt->Clear(D2D1::ColorF(0, 0, 0, 0));
         const double s = scale_;
         ComPtr<ID2D1SolidColorBrush> white, pill, accent;
         rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), white.GetAddressOf());
@@ -1644,12 +1692,13 @@ void App::renderFront() {
                     // Enter bunu açar.
                     rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(cell.x + 5 * s), float(cell.y), float(cell.right() - 5 * s), float(cell.bottom())), float(14 * s), float(14 * s)), mark.Get());
                 }
-                if (IWICBitmapSource* source = installedIcon(appResults_[i].parsing)) {
-                    ComPtr<ID2D1Bitmap> icon;
-                    if (SUCCEEDED(rt->CreateBitmapFromWicBitmap(source, icon.GetAddressOf()))) {
-                        float iconSize = float(52 * s), x = float(cell.midX() - iconSize / 2), y = float(cell.y + 12 * s);
-                        rt->DrawBitmap(icon.Get(), D2D1::RectF(x, y, x + iconSize, y + iconSize));
-                    }
+                ComPtr<ID2D1Bitmap>& icon = resultIcons_[appResults_[i].parsing];
+                if (!icon) {
+                    if (IWICBitmapSource* source = installedIcon(appResults_[i].parsing)) rt->CreateBitmapFromWicBitmap(source, icon.GetAddressOf());
+                }
+                if (icon) {
+                    float iconSize = float(52 * s), x = float(cell.midX() - iconSize / 2), y = float(cell.y + 12 * s);
+                    rt->DrawBitmap(icon.Get(), D2D1::RectF(x, y, x + iconSize, y + iconSize));
                 }
                 if (nameFormat)
                     drawText(rt.Get(), appResults_[i].name, {cell.x + 6 * s, cell.y + 72 * s, cell.w - 12 * s, 20 * s}, nameFormat.Get(), ink.Get(), true);
@@ -1695,17 +1744,8 @@ void App::renderFront() {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(g), float(7 * s), float(7 * s)), white.Get(), float(s));
             }
         }
-        rt->EndDraw();
+        present(frontSurface_);
     }
-
-    POINT src{0, 0}, dst{area_.left, area_.top};
-    SIZE size{width_, height_};
-    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    UpdateLayeredWindow(front_, screen, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA);
-    SelectObject(mem, old);
-    DeleteObject(dib);
-    DeleteDC(mem);
-    ReleaseDC(nullptr, screen);
 }
 
 const Hit* App::hitAt(int x, int y) const {
@@ -2438,6 +2478,9 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 1) toggleAppWindows();
         else toggle();
         return 0;
+    case kDeviceLostMessage:
+        close();
+        return 0;
     case WM_INPUT:
         if (hwnd == control_) touchInput(lp);
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -2454,6 +2497,12 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             hotCornerTick();
         }
         if (wp == kLayoutRetryTimer) layoutRetryTick();
+        if (wp == kIdleTimer && !isOpen_) {
+            // Uzun süredir kullanılmıyor: ekran kartı aygıtı ve bellek sayfaları geri verilir.
+            KillTimer(control_, kIdleTimer);
+            gpu_.reset();
+            SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1));
+        }
         if (wp == kMinimizeTimer) {
             KillTimer(control_, kMinimizeTimer);
             if (isOpen_) refreshScene();
@@ -2503,10 +2552,14 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             showTray(false);
             showTray(true);
         }
+        // Yeni duvar kağıdı şimdiden hazırlanır, sonraki açılış beklemez.
+        if (hwnd == back_ && wp == SPI_SETDESKWALLPAPER) loadWallpaper();
         return 0;
     case WM_DISPLAYCHANGE:
     case WM_DPICHANGED:
         close();
+        // Simgenin boyu ekran ölçeğine göre seçiliyor.
+        iconSources_.clear();
         return 0;
     default:
         return DefWindowProcW(hwnd, msg, wp, lp);

@@ -108,7 +108,8 @@ struct Context {
     VirtualDesktops* desktops;
     DWORD ownPid;
     int rank = 0;
-    std::map<std::wstring, std::wstring> names;
+    /// Ad sorgusu her uygulamanın dosyasını açar; adlar uygulama çalıştıkça saklanır.
+    std::map<std::wstring, std::wstring>& names;
 };
 
 /// Mağaza uygulamaları ApplicationFrameHost içinde çalışır; asıl süreç çocuk penceredir.
@@ -211,8 +212,10 @@ BOOL CALLBACK onWindow(HWND w, LPARAM param) {
         if (!app.aumid.empty()) {
             auto cached = c.names.find(L"aumid:" + app.aumid);
             std::wstring shellName = cached != c.names.end() ? cached->second : aumidDisplayName(app.aumid);
-            c.names[L"aumid:" + app.aumid] = shellName;
-            if (!shellName.empty()) app.name = shellName;
+            if (!shellName.empty()) {
+                c.names[L"aumid:" + app.aumid] = shellName;
+                app.name = shellName;
+            }
         }
     }
     app.windows.push_back(window);
@@ -224,7 +227,8 @@ BOOL CALLBACK onWindow(HWND w, LPARAM param) {
 Snapshot readSnapshot(VirtualDesktops& desktops) {
     Snapshot snapshot;
     snapshot.desktops = desktops.list();
-    Context context{&snapshot, &desktops, GetCurrentProcessId()};
+    static std::map<std::wstring, std::wstring> names; // Yalnızca arayüz iş parçacığı kullanır.
+    Context context{&snapshot, &desktops, GetCurrentProcessId(), 0, names};
     EnumWindows(onWindow, reinterpret_cast<LPARAM>(&context));
     // Yığındaki sıra kullanımla değişmesin: pencere tanıtıcısı açılış sırasına yakındır.
     for (auto& [id, app] : snapshot.apps) {
