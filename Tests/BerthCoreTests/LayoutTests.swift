@@ -775,27 +775,6 @@ final class MouseTuneTests: XCTestCase {
     }
 }
 
-final class PointerAcceleratorTests: XCTestCase {
-    func testStartsAtSpeedAndGrowsWithVelocity() {
-        let accelerator = PointerAccelerator(speed: 2, acceleration: 3)
-        XCTAssertEqual(accelerator.factor, 2)
-        XCTAssertEqual(accelerator.factor(forVelocity: 0), 2)
-        XCTAssertEqual(accelerator.factor(forVelocity: 1500), 5)
-        XCTAssertEqual(accelerator.factor(forVelocity: 100_000), 6.5, "tavan")
-        XCTAssertEqual(PointerAccelerator(speed: 2, acceleration: 0).factor(forVelocity: 3000), 2, "ivme 0 düz")
-    }
-
-    func testFastMovementRaisesFactorAndRestReturnsToSpeed() {
-        var accelerator = PointerAccelerator(speed: 2, acceleration: 3)
-        XCTAssertNil(accelerator.move(distance: 1, interval: 0.008), "yavaş harekette değişmez")
-        var last: Double?
-        for _ in 0..<20 { last = accelerator.move(distance: 60, interval: 0.008) ?? last }
-        XCTAssertGreaterThan(last ?? 0, 4)
-        XCTAssertEqual(accelerator.rest(), 2)
-        XCTAssertNil(accelerator.rest())
-    }
-}
-
 final class ScrollWheelTests: XCTestCase {
     func testEveryNotchBecomesFixedLinesKeepingDirection() {
         XCTAssertEqual(ScrollWheel.flattened(lines: 1, fixed: 0.3, to: 3), .init(lines: 3, fixed: 3, points: 30))
@@ -1164,5 +1143,16 @@ final class InputShareTests: XCTestCase {
         for _ in 0..<10 { total += Int(wheel.feed(pixelsY: 0.5, pixelsX: 0).dy) }
         XCTAssertEqual(total, 15)
         XCTAssertEqual(wheel.feed(pixelsY: 0, pixelsX: 10).dx, -30)
+    }
+}
+
+final class MouseStepTests: XCTestCase {
+    func testStepsScaleLinearly() {
+        XCTAssertEqual(MouseTune.flatScale(forStep: 20), 1)
+        XCTAssertEqual(MouseTune.flatScale(forStep: 10), 0.5)
+        XCTAssertEqual(MouseTune.flatScale(forStep: 0), 0.05)
+        XCTAssertEqual(MouseTune.flatScaleJSON(0.5), "{\"HIDUseLinearScalingMouseAcceleration\":1,\"HIDMouseAcceleration\":32768}")
+        XCTAssertEqual(MouseProfile(dictionary: ["windowsStep": 7]).windowsStep, 7)
+        XCTAssertEqual(MouseProfile(dictionary: [:]).windowsStep, 20)
     }
 }

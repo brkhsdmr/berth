@@ -4,9 +4,8 @@ import IOKit
 import IOKit.hid
 import OSLog
 
-/// Harici farelere hız ve ivmeyi `hidutil` ile yazar (bkz. `MouseTune`). Her fare kendi ayarıyla
-/// (`MouseProfile`, ürün adıyla); ayarı açık olan bağlı farelerin hepsine uygulanır. Yalnız o
-/// farelerin servisine yazar, izin istemez, kalıcı değildir.
+/// Harici farelerde ivmesiz hareket: macOS'un ivmesi kapatılır, hız düz ölçek olarak yazılır (`hidutil`,
+/// `MouseProfile.flatScale`, 1–20 kademe). Her fare kendi kademesiyle (ürün adıyla). Trackpad etkilenmez.
 ///
 /// macOS bu değerleri fare yeniden bağlanınca, uyanışta ve Sistem Ayarları'nda fare kaydırıcısı
 /// oynatılınca kendi değerleriyle ezer; bu durumlarda yeniden uygulanır. Bir farenin ayarı
@@ -21,17 +20,14 @@ final class MouseTuner {
     }
 
     enum Status: Equatable {
-        case off, system, notConnected, applied, appliedFlat, failed
+        case off, system, notConnected, applied, failed
 
         var text: String {
             switch self {
             case .off: return tx("Kapalı", "Off")
             case .system: return tx("macOS'un kendi ayarı", "macOS's own setting")
             case .notConnected: return tx("Bağlı değil", "Not connected")
-            case .applied: return tx("Berth ayarı uygulanıyor", "Berth's setting is active")
-            case .appliedFlat:
-                return tx("Berth ayarı uygulanıyor. Bu fare macOS'un ivme eğrisini değiştirmeye izin vermiyor; ivmeyi Berth hesaplıyor.",
-                          "Berth's setting is active. This mouse doesn't let macOS's acceleration curve be changed; Berth computes the acceleration.")
+            case .applied: return tx("İvmesiz, Berth hızı uygulanıyor", "No acceleration, Berth's speed is active")
             case .failed: return tx("Uygulanamadı", "Couldn't apply")
             }
         }
@@ -43,7 +39,7 @@ final class MouseTuner {
     private(set) var statuses: [String: Status] = [:]
 
     private var config = Config()
-    private let dynamic = DynamicPointer()
+    private let keeper = FlatScaleKeeper()
     /// Değerlerimizi yazdığımız fareler ve yazılan değer: kapatılınca geri yüklenir, değer aynıysa
     /// yeniden yazılmaz (bağlanma ve uyanış dışında).
     private var tuned: [String: MouseProfile] = [:]
@@ -65,7 +61,7 @@ final class MouseTuner {
     /// Berth kapanırken: fareleri macOS'un kendi değerlerine bırakır.
     func shutdown() {
         removeObservers()
-        dynamic.set([:])
+        keeper.set([:])
         for name in tuned.keys { Self.restoreSystemValues(mouseName: name) }
         tuned.removeAll()
     }
@@ -122,9 +118,8 @@ final class MouseTuner {
     /// `force`: macOS değerleri ezmiş olabilir (bağlanma, uyanış, Sistem Ayarları), yeniden yaz.
     private func apply(force: Bool) {
         connected = Self.connectedMice()
-        let flat = Self.flatMice()
         var next: [String: Status] = [:]
-        var accelerated: [String: PointerAccelerator] = [:]
+        var scales: [String: Double] = [:]
         for name in Set(connected).union(config.profiles.keys) {
             let profile = config.profiles[name]
             let wanted = config.enabled && profile?.enabled == true
@@ -134,24 +129,20 @@ final class MouseTuner {
                 continue
             }
             if wanted, let profile {
-                let isFlat = flat.contains(name)
-                let applied: Status = isFlat ? .appliedFlat : .applied
-                if isFlat { accelerated[name] = PointerAccelerator(speed: profile.speed, acceleration: profile.acceleration) }
+                scales[name] = profile.flatScale
                 if !force, tuned[name] == profile {
-                    next[name] = applied
+                    next[name] = .applied
                     continue
                 }
-                let properties = isFlat ? MouseTune.flatPropertiesJSON(speed: profile.speed)
-                    : MouseTune.propertiesJSON(speed: profile.speed, acceleration: profile.acceleration)
-                let ok = Self.write(properties, mouseName: name)
+                let ok = Self.write(MouseTune.flatScaleJSON(profile.flatScale), mouseName: name)
                 tuned[name] = ok ? profile : nil
-                next[name] = ok ? applied : .failed
+                next[name] = ok ? .applied : .failed
             } else {
                 if tuned.removeValue(forKey: name) != nil { Self.restoreSystemValues(mouseName: name) }
                 next[name] = config.enabled ? .system : .off
             }
         }
-        dynamic.set(accelerated, force: force)
+        keeper.set(scales, force: force)
         statuses = next
         onChange?(connected, statuses)
     }
@@ -237,44 +228,37 @@ final class MouseTuner {
     }
 }
 
-/// Eğrisi değiştirilemeyen farelerde ivme (bkz. `PointerAccelerator`): imleç hareketleri dinlenir
-/// (yalnızca dinleyen olay musluğu), farenin düz çarpanı olay sistemi istemcisiyle anlık yazılır
-/// (her değişiklikte `hidutil` çalıştırmak çok yavaş).
-///
-/// Hangi aygıtın hareket ettiği olaydan bilinmiyor; trackpad aynı anda kullanılırsa hız tahmini
-/// karışabilir, çarpan yine yalnız bu farelere yazılır. Birden çok böyle fare varsa hız, ilkinin
-/// çarpanıyla tahmin edilir.
+/// macOS düz ölçeği kendi değerine çekerse (uyanış, Bluetooth yeniden bağlanma, Sistem Ayarları) fark
+/// edilene kadar fare yanlış hızda kalıyordu: saniyede bir okunur, sapma varsa yeniden yazılır, servis
+/// düştüyse yeniden aranır (olay sistemi istemcisiyle; `hidutil` çalıştırmak gerekmez).
 @MainActor
-private final class DynamicPointer {
-    private var accelerators: [String: PointerAccelerator] = [:]
+private final class FlatScaleKeeper {
+    private var scales: [String: Double] = [:]
     private var services: [String: [IOHIDServiceClient]] = [:]
     private var client: IOHIDEventSystemClient?
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
-    private var restTimer: Timer?
-    private var lastMove = CFAbsoluteTimeGetCurrent()
-    private var lastCheck = 0.0
-    /// Fare bağlı değilken (ör. boşta Bluetooth bağlantısını bıraktı) günlük her saniye dolmasın.
+    private var timer: Timer?
     private var missingLogged = false
     private let log = Logger(subsystem: "io.github.brkhsdmr.berth", category: "MouseTuner")
 
-    /// `force`: fare yeniden bağlanmış olabilir, servisler yeniden aranır.
-    func set(_ next: [String: PointerAccelerator], force: Bool = false) {
-        let active = next.filter { $0.value.acceleration > 0 }
-        if active.keys.sorted() != accelerators.keys.sorted() || force { services = [:] }
-        accelerators = active
-        guard !active.isEmpty else {
-            stop()
+    func set(_ next: [String: Double], force: Bool = false) {
+        if next.keys.sorted() != scales.keys.sorted() || force { services = [:] }
+        scales = next
+        guard !next.isEmpty else {
+            timer?.invalidate()
+            timer = nil
+            services = [:]
             return
         }
         if services.isEmpty { findServices() }
-        start()
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.verify() }
+            }
+        }
     }
 
     /// İstemci her aramada yeniden kurulur: run loop'a bağlanmamış basit istemcinin servis listesi
-    /// güncellenmiyor. Bluetooth fare boşta bağlantıyı bırakıp yeniden bağlanınca yeni servis eski
-    /// istemcide hiç görünmüyordu; çarpan yazılamıyor, fare yalnızca düz hızda kalıyordu (ölçüldü:
-    /// saatlerce saniyede bir "servis bulunamadı").
+    /// güncellenmiyor (Bluetooth fare yeniden bağlanınca yeni servis görünmüyordu).
     private func findServices() {
         typealias Create = @convention(c) (CFAllocator?) -> Unmanaged<IOHIDEventSystemClient>?
         if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "IOHIDEventSystemClientCreateSimpleClient") {
@@ -283,127 +267,41 @@ private final class DynamicPointer {
         guard let client, let all = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] else { return }
         for service in all where IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Mouse)) != 0 {
             guard let name = IOHIDServiceClientCopyProperty(service, kIOHIDProductKey as CFString) as? String,
-                  accelerators[name] != nil else { continue }
+                  scales[name] != nil else { continue }
             services[name, default: []].append(service)
         }
     }
 
-    private func start() {
-        guard tap == nil else { return }
-        let mask = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-            .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
-        let callback: CGEventTapCallBack = { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            let pointer = Unmanaged<DynamicPointer>.fromOpaque(context).takeUnretainedValue()
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                MainActor.assumeIsolated { if let tap = pointer.tap { CGEvent.tapEnable(tap: tap, enable: true) } }
-                return Unmanaged.passUnretained(event)
-            }
-            let dx = Double(event.getIntegerValueField(.mouseEventDeltaX))
-            let dy = Double(event.getIntegerValueField(.mouseEventDeltaY))
-            MainActor.assumeIsolated { pointer.moved((dx * dx + dy * dy).squareRoot()) }
-            return Unmanaged.passUnretained(event)
-        }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
-                                          eventsOfInterest: mask, callback: callback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque())
-        else {
-            DockTrace.log("fare ivmesi: olay musluğu kurulamadı")
-            return
-        }
-        self.tap = tap
-        source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        // Hareket durunca çarpan hıza döner.
-        restTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restIfIdle() }
-        }
+    private func write(_ scale: Double, to service: IOHIDServiceClient) {
+        IOHIDServiceClientSetProperty(service, "HIDUseLinearScalingMouseAcceleration" as CFString, 1 as CFNumber)
+        IOHIDServiceClientSetProperty(service, kIOHIDMouseAccelerationTypeKey as CFString, MouseTune.fixed(scale) as CFNumber)
     }
 
-    private func stop() {
-        restTimer?.invalidate()
-        restTimer = nil
-        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        tap = nil
-        source = nil
-        services = [:]
-    }
-
-    private func moved(_ distance: Double) {
-        let now = CFAbsoluteTimeGetCurrent()
-        let interval = now - lastMove
-        lastMove = now
-        // Hız ilk farenin çarpanıyla tahmin edilir; aynı ham hız her fareye kendi eğrisiyle uygulanır.
-        guard let lead = accelerators.keys.sorted().first, var first = accelerators[lead] else { return }
-        let before = first.factor
-        _ = first.move(distance: distance, interval: interval)
-        let raw = distance / before
-        for name in accelerators.keys {
-            if name == lead {
-                accelerators[name] = first
-                write(first.factor, to: name, previous: before)
-            } else if var other = accelerators[name] {
-                let previous = other.factor
-                _ = other.move(distance: raw * previous, interval: interval)
-                accelerators[name] = other
-                write(other.factor, to: name, previous: previous)
-            }
-        }
-    }
-
-    private func restIfIdle() {
-        let now = CFAbsoluteTimeGetCurrent()
-        guard now - lastMove > 0.08 else { return }
-        for name in accelerators.keys {
-            if let factor = accelerators[name]?.rest() { write(factor, to: name, previous: nil) }
-        }
-        if now - lastCheck > 1 {
-            lastCheck = now
-            verify()
-        }
-    }
-
-    /// Çarpan yalnızca değişince yazılıyor; macOS değeri kendi değerine çekerse (uyanış, bağlantı,
-    /// kendi ayar güncellemesi) fare bir sonraki hız değişimine kadar yavaş kalabiliyordu. Durgunken
-    /// saniyede bir okunur: sapma varsa yeniden yazılır, servis düştüyse yeniden aranır.
     private func verify() {
         var stale = false
-        for (name, accelerator) in accelerators {
-            let expected = MouseTune.fixed(accelerator.factor)
+        for (name, scale) in scales {
+            let expected = MouseTune.fixed(scale)
             for service in services[name] ?? [] {
                 guard let value = (IOHIDServiceClientCopyProperty(service, kIOHIDMouseAccelerationTypeKey as CFString) as? NSNumber)?.intValue else {
                     stale = true
                     continue
                 }
                 guard abs(value - expected) > 1 else { continue }
-                log.notice("Fare çarpanı dışarıdan değişmiş, yeniden yazıldı: \(name, privacy: .public) \(value) → \(expected)")
-                IOHIDServiceClientSetProperty(service, "HIDUseLinearScalingMouseAcceleration" as CFString, 1 as CFNumber)
-                IOHIDServiceClientSetProperty(service, kIOHIDMouseAccelerationTypeKey as CFString, expected as CFNumber)
+                log.notice("Fare ölçeği dışarıdan değişmiş, yeniden yazıldı: \(name, privacy: .public) \(value) → \(expected)")
+                write(scale, to: service)
             }
             if services[name]?.isEmpty ?? true { stale = true }
         }
-        if stale {
-            services = [:]
-            findServices()
-            let found = accelerators.keys.allSatisfy { !(services[$0]?.isEmpty ?? true) }
-            if found {
-                if missingLogged { log.notice("Fare servisi yeniden bulundu, çarpan yazıldı") }
-                missingLogged = false
-            } else if !missingLogged {
-                log.notice("Fare servisi bulunamadı (bağlı değil olabilir), aranmaya devam ediliyor")
-                missingLogged = true
-            }
-            for (name, accelerator) in accelerators { write(accelerator.factor, to: name, previous: nil) }
-        }
-    }
-
-    private func write(_ factor: Double, to name: String, previous: Double?) {
-        guard factor != previous else { return }
-        for service in services[name] ?? [] {
-            IOHIDServiceClientSetProperty(service, "HIDUseLinearScalingMouseAcceleration" as CFString, 1 as CFNumber)
-            IOHIDServiceClientSetProperty(service, kIOHIDMouseAccelerationTypeKey as CFString, MouseTune.fixed(factor) as CFNumber)
+        guard stale else { return }
+        services = [:]
+        findServices()
+        if scales.keys.allSatisfy({ !(services[$0]?.isEmpty ?? true) }) {
+            if missingLogged { log.notice("Fare servisi yeniden bulundu") }
+            missingLogged = false
+            for (name, scale) in scales { services[name]?.forEach { write(scale, to: $0) } }
+        } else if !missingLogged {
+            log.notice("Fare servisi bulunamadı (bağlı değil olabilir), aranmaya devam ediliyor")
+            missingLogged = true
         }
     }
 }

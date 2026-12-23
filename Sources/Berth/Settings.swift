@@ -1484,14 +1484,14 @@ private struct TrackpadTab: View {
     }
 }
 
-/// Harici fare: hız ve ivme ayrı, her fareye kendi ayarı (`MouseTuner`).
+/// Harici fare: ivmesiz, her fareye kendi hız kademesi (`MouseTuner`).
 private struct MouseTab: View {
     @ObservedObject var settings: AppSettings
 
     var body: some View {
         Form {
             Section {
-                Toggle(tx("Harici farelerde hızı ve ivmeyi ayrı ayarla", "Set speed and acceleration separately for external mice"),
+                Toggle(tx("Harici farelerde ivmeyi kapat, hızı Berth ayarlasın", "Turn off acceleration for external mice and let Berth set the speed"),
                        isOn: Binding(get: { settings.mouseTuneEnabled }, set: { enabled in
                            // İlk açılışta tek fare varsa onun ayarı da açılsın.
                            if enabled, settings.mouseProfiles.isEmpty, settings.connectedMice.count == 1 {
@@ -1499,8 +1499,8 @@ private struct MouseTab: View {
                            }
                            settings.mouseTuneEnabled = enabled
                        }))
-                Text(tx("macOS'ta izleme hızını artırmak ivmeyi de dikleştirir: kısa harekette imleç durgun kalır, hızlı harekette fırlar. Burada ikisi ayrı, Windows'taki \"İşaretçi hassasiyetini artır\" hissine yakın: hız kısa mesafeyi, ivme uzun ve hızlı hareketi belirler. Her farenin ayarı ayrı saklanır; trackpad etkilenmez.",
-                        "On macOS, raising the tracking speed also steepens acceleration: the pointer feels sluggish on short moves and jumps on fast ones. Here the two are separate, closer to Windows' \"Enhance pointer precision\": speed sets short moves, acceleration sets long, fast ones. Each mouse keeps its own setting; the trackpad isn't affected."))
+                Text(tx("macOS'un ivmesi kapanır: imleç fareyle aynı oranda, her hızda aynı mesafeye gider. Hız 1–20 kademe, 20 en hızlı. Her farenin kademesi ayrı saklanır; trackpad etkilenmez.",
+                        "macOS's acceleration is turned off: the pointer moves in proportion to the mouse, the same distance at any speed. Speed has 1–20 steps, 20 is the fastest. Each mouse keeps its own step; the trackpad isn't affected."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -1539,11 +1539,6 @@ private struct MouseTab: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             KeyboardSections()
-            Section {
-                Text(tx("Berth önerisi: hız 2×, ivme 3. Windows'ta \"İşaretçi hassasiyetini artır\" açık ve hız en yüksekteyken alınan hisse göre seçildi; kişisel ayarın değil, başlangıç noktası. macOS değerleri: hız 1× ve Sistem Ayarları > Fare'deki izleme hızı ivme olarak; fare macOS'taki gibi hissettirir, oradan ayarlamaya başlanabilir. Sistem Ayarları'nda imleç ivmesi açık kalmalı.",
-                        "Berth's suggestion: speed 2×, acceleration 3, chosen to match Windows with \"Enhance pointer precision\" on and the speed at maximum; a starting point, not your personal setting. macOS values: speed 1× and the tracking speed from System Settings > Mouse as acceleration; the mouse feels as it does on macOS and you can tune from there. Keep pointer acceleration on in System Settings."))
-                    .font(.callout).foregroundStyle(.secondary)
-            }
         }
         .formStyle(.grouped)
     }
@@ -1557,9 +1552,8 @@ private struct MouseTab: View {
 private struct MouseProfileSection: View {
     @ObservedObject var settings: AppSettings
     let name: String
-    // Kaydırıcı sürüklenirken her adımda hidutil çalışmasın: bırakınca uygulanır.
-    @State private var speed = MouseTune.defaultSpeed
-    @State private var acceleration = MouseTune.defaultAcceleration
+    // Kaydırıcı sürüklenirken her adımda yazılmasın: bırakınca uygulanır.
+    @State private var step = 20.0
 
     private var profile: MouseProfile? { settings.mouseProfiles[name] }
     private var active: Bool { settings.mouseTuneEnabled && profile?.enabled == true }
@@ -1567,71 +1561,52 @@ private struct MouseProfileSection: View {
 
     var body: some View {
         Section {
-            Toggle(tx("Bu farede Berth ayarını kullan", "Use Berth's setting for this mouse"), isOn: Binding(
+            Toggle(tx("Bu farede Berth hızını kullan", "Use Berth's speed for this mouse"), isOn: Binding(
                 get: { profile?.enabled == true },
                 set: { enabled in update { $0.enabled = enabled } }))
                 .disabled(!settings.mouseTuneEnabled)
             if let status = settings.mouseStatuses[name] {
                 Text(status.text).font(.callout)
-                    .foregroundStyle(status == .applied || status == .appliedFlat ? Color.accentColor : .secondary)
+                    .foregroundStyle(status == .applied ? Color.accentColor : .secondary)
             }
-            slider(tx("Hız", "Speed"), value: $speed, range: MouseTune.speedRange, label: String(format: "%.2f×", speed)) {
-                update { $0.speed = speed }
+            LabeledContent(tx("Hız", "Speed")) {
+                HStack {
+                    Slider(value: $step, in: 1...20, step: 1) { editing in
+                        if !editing { update { $0.windowsStep = Int(step) } }
+                    }
+                    Text("\(Int(step))")
+                        .font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, alignment: .trailing)
+                }
             }
-            slider(tx("İvme", "Acceleration"), value: $acceleration, range: MouseTune.accelerationRange,
-                   label: String(format: "%.2f", acceleration)) {
-                update { $0.acceleration = acceleration }
-            }
+            .disabled(!active)
             HStack {
-                Button(tx("Berth önerisi", "Berth's suggestion")) { set(.suggested) }
-                Button(tx("macOS değerleri", "macOS values")) { set(.system(scaling: MouseTuner.systemScaling)) }
+                Button(tx("En yüksek (20)", "Highest (20)")) { update { $0.windowsStep = 20 } }
+                    .disabled(!active)
                 Spacer()
                 if !connected {
                     Button(tx("Bu fareyi unut", "Forget this mouse"), role: .destructive) { settings.mouseProfiles[name] = nil }
                 }
             }
-            .disabled(!active && connected)
         } header: {
             Text(connected ? name : tx("\(name) (bağlı değil)", "\(name) (not connected)"))
+        } footer: {
+            Text(tx("Windows'taki fare hızı kaydırıcısı gibi 1–20; 20 en yüksek.", "1–20 like the mouse speed slider on Windows; 20 is the highest."))
+                .font(.callout).foregroundStyle(.secondary)
         }
         .onAppear(perform: load)
         .onChange(of: profile) { _, _ in load() }
     }
 
     private func load() {
-        let current = profile ?? .suggested
-        speed = current.speed
-        acceleration = current.acceleration
-    }
-
-    /// Hız ve ivmeyi değiştirir, açık/kapalıyı korur.
-    private func set(_ values: MouseProfile) {
-        update {
-            $0.speed = values.speed
-            $0.acceleration = values.acceleration
-        }
+        step = Double((profile ?? MouseProfile()).windowsStep)
     }
 
     private func update(_ change: (inout MouseProfile) -> Void) {
         var next = profile ?? MouseProfile(enabled: false)
         change(&next)
         settings.mouseProfiles[name] = next
-    }
-
-    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, label: String,
-                        commit: @escaping () -> Void) -> some View {
-        LabeledContent(title) {
-            HStack {
-                Slider(value: value, in: range, step: 0.05) { editing in
-                    if !editing { commit() }
-                }
-                Text(label)
-                    .font(.system(.callout, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 52, alignment: .trailing)
-            }
-        }
-        .disabled(!active)
     }
 }
 
