@@ -51,8 +51,12 @@ public enum MouseTune {
     }
 
     public static let steps = 1...20
-    /// Hız kademesinin düz ölçeği: kademe / 20.
-    public static func flatScale(forStep step: Int) -> Double { Double(min(max(step, steps.lowerBound), steps.upperBound)) / 20 }
+    /// En yüksek kademenin (20) düz ölçeği. 1× HP Z3700 ile yavaş bulundu (2026-12-23).
+    public static let maxFlatScale = 3.0
+    /// Hız kademesinin düz ölçeği: kademe / 20 × en yüksek ölçek.
+    public static func flatScale(forStep step: Int) -> Double {
+        Double(min(max(step, steps.lowerBound), steps.upperBound)) / 20 * maxFlatScale
+    }
 
     /// İvmesiz düz ölçek (sınırlama olmadan; kademeler için).
     public static func flatScaleJSON(_ scale: Double) -> String {
@@ -82,8 +86,8 @@ public struct MouseProfile: Equatable, Sendable {
     public var enabled: Bool
     public var speed: Double
     public var acceleration: Double
-    /// Hız kademesi (1–20, Windows'taki kaydırıcı gibi); ivme yok. 20 = düz ölçek 1 (kullanıcının
-    /// HP Z3700 ile "en yüksek hız bu olsun" dediği his), alt kademeler orantılı. Hız ve ivme alanları
+    /// Hız kademesi (1–20, Windows'taki kaydırıcı gibi); ivme yok. 20 = `MouseTune.maxFlatScale`,
+    /// alt kademeler orantılı. Hız ve ivme alanları
     /// eski sürümden kalır, kullanılmaz.
     public var windowsStep: Int = 20
     public var flatScale: Double { MouseTune.flatScale(forStep: windowsStep) }

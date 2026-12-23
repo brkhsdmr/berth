@@ -1148,9 +1148,9 @@ final class InputShareTests: XCTestCase {
 
 final class MouseStepTests: XCTestCase {
     func testStepsScaleLinearly() {
-        XCTAssertEqual(MouseTune.flatScale(forStep: 20), 1)
-        XCTAssertEqual(MouseTune.flatScale(forStep: 10), 0.5)
-        XCTAssertEqual(MouseTune.flatScale(forStep: 0), 0.05)
+        XCTAssertEqual(MouseTune.flatScale(forStep: 20), 3)
+        XCTAssertEqual(MouseTune.flatScale(forStep: 10), 1.5)
+        XCTAssertEqual(MouseTune.flatScale(forStep: 0), 0.15, accuracy: 1e-9)
         XCTAssertEqual(MouseTune.flatScaleJSON(0.5), "{\"HIDUseLinearScalingMouseAcceleration\":1,\"HIDMouseAcceleration\":32768}")
         XCTAssertEqual(MouseProfile(dictionary: ["windowsStep": 7]).windowsStep, 7)
         XCTAssertEqual(MouseProfile(dictionary: [:]).windowsStep, 20)
