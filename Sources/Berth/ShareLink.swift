@@ -73,9 +73,45 @@ final class ShareLink: @unchecked Sendable {
 
     func send(_ message: ShareMessage) {
         queue.async { [self] in
-            guard !closed, let frame = seal(message.encoded()) else { return }
-            connection.send(content: frame, completion: .contentProcessed { _ in })
+            flushMove(force: true) // Tık ve tuş, önceki hareketin önüne geçmesin.
+            write(message)
         }
+    }
+
+    /// Fare hareketi: ağ yetişemiyorsa (gönderilmeyi bekleyen çerçeve çoksa) biriken hareketler tek
+    /// harekette toplanır; tıkanma sonrası imleç yüzlerce küçük adımla sürüklenmez.
+    func sendMove(dx: Int, dy: Int) {
+        queue.async { [self] in
+            pendingDX += dx
+            pendingDY += dy
+            flushMove(force: false)
+        }
+    }
+
+    private var pendingDX = 0, pendingDY = 0
+    private var inFlight = 0
+    private static let maxInFlight = 3
+
+    private func flushMove(force: Bool) {
+        guard pendingDX != 0 || pendingDY != 0, force || inFlight < Self.maxInFlight else { return }
+        while pendingDX != 0 || pendingDY != 0 {
+            let dx = Int16(clamping: pendingDX), dy = Int16(clamping: pendingDY)
+            pendingDX -= Int(dx)
+            pendingDY -= Int(dy)
+            write(.move(dx: dx, dy: dy))
+        }
+    }
+
+    private func write(_ message: ShareMessage) {
+        guard !closed, let frame = seal(message.encoded()) else { return }
+        inFlight += 1
+        connection.send(content: frame, completion: .contentProcessed { [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                self.inFlight -= 1
+                self.flushMove(force: false)
+            }
+        })
     }
 
     func close() {

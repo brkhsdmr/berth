@@ -36,13 +36,11 @@ final class InputShare {
 
     private var watchTap: CFMachPort?
     private var watchSource: CFRunLoopSource?
-    private var captureTap: CFMachPort?
-    private var captureSource: CFRunLoopSource?
+    /// Windows'tayken olayları yakalayan musluk; kendi iş parçacığında.
+    private let relay = CaptureRelay()
+    private var capturing = false
     private var pressure = EdgePressure(threshold: 24, window: 0.4)
-    private var wheel = WheelAccumulator()
     private var frozen = CGPoint.zero
-    private var swallowedKeyUps: Set<Int> = []
-    private var escapes: [TimeInterval] = []
     private var cursorHidden = false
     private var hotKeys: [GlobalHotKey] = []
 
@@ -185,7 +183,7 @@ final class InputShare {
     // MARK: Shift + kenar (Mac'teyken)
 
     private func updateWatching() {
-        let want = enabled && !links.isEmpty && captureTap == nil
+        let want = enabled && !links.isEmpty && !capturing
         if want, watchTap == nil {
             let types: [CGEventType] = [.mouseMoved]
             watchTap = makeTap(types: types, options: .listenOnly, place: .tailAppendEventTap) { share, type, event in
@@ -232,30 +230,25 @@ final class InputShare {
     private func go(to name: String, entering edge: ShareEdge?, position: Float) {
         guard let link = links[name], active != name else { return }
         if let previous = active { links[previous]?.send(.leave) }
-        if captureTap == nil {
-            let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
-                                        .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged,
-                                        .otherMouseDragged, .scrollWheel, .keyDown, .keyUp, .flagsChanged]
-            guard let tap = makeTap(types: types, options: .defaultTap, place: .headInsertEventTap, handler: { share, type, event in
-                share.capture(type: type, event: event)
-            }) else {
+        if !capturing {
+            // İmleç olduğu yerde sabitlenir ve gizlenir; hareket olaylarda gelmeye devam eder.
+            frozen = CGEvent(source: nil)?.location ?? .zero
+            relay.onSlot = { [weak self] slot in MainActor.assumeIsolated { self?.slotPressed(slot) } }
+            relay.onEscape = { [weak self] in MainActor.assumeIsolated { self?.returnToMac() } }
+            guard relay.start(link: link, frozen: frozen) else {
                 DockTrace.log("paylasim: yakalama muslugu kurulamadi (Erisilebilirlik izni?)")
                 return
             }
-            captureTap = tap
-            captureSource = addSource(tap)
+            capturing = true
             updateWatching()
-            escapes = []
-            wheel = WheelAccumulator()
-            // İmleç olduğu yerde sabitlenir ve gizlenir; hareket olaylarda gelmeye devam eder.
-            frozen = CGEvent(source: nil)?.location ?? .zero
             CGEventSource(stateID: .combinedSessionState)?.localEventsSuppressionInterval = 0
             CGAssociateMouseAndMouseCursorPosition(0)
             hideCursor()
             onRemoteChange?(true)
+        } else {
+            relay.retarget(link)
         }
         active = name
-        swallowedKeyUps = []
         link.send(.enter(edge: edge, position: position))
         DockTrace.log("paylasim: denetim \(name) bilgisayarinda")
         refreshState()
@@ -264,10 +257,9 @@ final class InputShare {
     /// `entering`: imlecin Mac ekranlarına girdiği kenar ve o kenar boyunca konumu; nil ise imleç
     /// Mac'te bırakıldığı yere döner (kısayol, Esc).
     private func returnToMac(entering edge: ShareEdge? = nil, position: Float = 0.5) {
-        guard let tap = captureTap else { return }
-        removeTap(tap, source: captureSource)
-        captureTap = nil
-        captureSource = nil
+        guard capturing else { return }
+        relay.stop()
+        capturing = false
         CGAssociateMouseAndMouseCursorPosition(1)
         CGWarpMouseCursorPosition(edge.map { Self.point(entering: $0, position: CGFloat(position)) } ?? frozen)
         showCursor()
@@ -295,84 +287,6 @@ final class InputShare {
         case .top: return CGPoint(x: area.minX + t * (area.width - 1), y: area.minY + 3)
         case .bottom: return CGPoint(x: area.minX + t * (area.width - 1), y: area.maxY - 4)
         }
-    }
-
-    /// Yakalanan olay etkin bilgisayara gider; Mac'e geçmez (false).
-    private func capture(type: CGEventType, event: CGEvent) -> Bool {
-        switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let captureTap { CGEvent.tapEnable(tap: captureTap, enable: true) }
-            return true
-        default: break
-        }
-        guard let name = active, let link = links[name] else {
-            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.returnToMac() } }
-            return true
-        }
-        switch type {
-        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
-            let dx = event.getIntegerValueField(.mouseEventDeltaX), dy = event.getIntegerValueField(.mouseEventDeltaY)
-            if dx != 0 || dy != 0 { link.send(.move(dx: Int16(clamping: dx), dy: Int16(clamping: dy))) }
-            // Fareden ayırma her zaman tutmuyor: imleç kaydıysa yerine geri alınır.
-            let location = event.location
-            if abs(location.x - frozen.x) > 0.5 || abs(location.y - frozen.y) > 0.5 { CGWarpMouseCursorPosition(frozen) }
-        case .leftMouseDown, .leftMouseUp:
-            link.send(.button(.left, down: type == .leftMouseDown))
-        case .rightMouseDown, .rightMouseUp:
-            link.send(.button(.right, down: type == .rightMouseDown))
-        case .otherMouseDown, .otherMouseUp:
-            let number = event.getIntegerValueField(.mouseEventButtonNumber)
-            let button: ShareButton = number == 3 ? .back : number == 4 ? .forward : .middle
-            link.send(.button(button, down: type == .otherMouseDown))
-        case .scrollWheel:
-            let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
-            let y = continuous ? event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1) : Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1)) * 40
-            let x = continuous ? event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2) : Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2)) * 40
-            let units = wheel.feed(pixelsY: y, pixelsX: x)
-            if units.dy != 0 || units.dx != 0 { link.send(.wheel(dy: units.dy, dx: units.dx)) }
-        case .keyDown, .keyUp:
-            let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
-            if type == .keyUp, swallowedKeyUps.remove(keyCode) != nil { return false }
-            if type == .keyDown {
-                let flags = event.flags
-                if let slot = ShareHotKeys.slot(keyCode: keyCode, control: flags.contains(.maskControl), option: flags.contains(.maskAlternate),
-                                                command: flags.contains(.maskCommand), shift: flags.contains(.maskShift)) {
-                    swallowedKeyUps.insert(keyCode)
-                    if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.slotPressed(slot) } }
-                    }
-                    return false
-                }
-                if keyCode == kVK_Escape, event.getIntegerValueField(.keyboardEventAutorepeat) == 0, escapePressed() { return false }
-            }
-            sendKey(keyCode: keyCode, down: type == .keyDown, event: event, to: link)
-        case .flagsChanged:
-            let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
-            if keyCode == kVK_CapsLock {
-                sendKey(keyCode: keyCode, down: true, event: event, to: link)
-                sendKey(keyCode: keyCode, down: false, event: event, to: link)
-            } else if let mask = ShareKeyMap.modifierMasks[keyCode] {
-                sendKey(keyCode: keyCode, down: event.flags.rawValue & mask != 0, event: event, to: link)
-            }
-        default: break
-        }
-        return false
-    }
-
-    private func sendKey(keyCode: Int, down: Bool, event: CGEvent, to link: ShareLink) {
-        let keyboardType = UInt32(event.getIntegerValueField(.keyboardEventKeyboardType))
-        let iso = KBGetLayoutType(Int16(truncatingIfNeeded: keyboardType)) == kKeyboardISO
-        guard let scan = ShareKeyMap.scan(forKeyCode: keyCode, iso: iso) else { return }
-        link.send(.key(scan: scan.code, extended: scan.extended, down: down))
-    }
-
-    /// Esc bir saniyede üç kez basılırsa Mac'e dönülür (bağlantı takılırsa kaçış yolu).
-    private func escapePressed() -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        escapes = escapes.filter { now - $0 < 1 } + [now]
-        guard escapes.count >= 3 else { return false }
-        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.returnToMac() } }
-        return true
     }
 
     // MARK: İmleç
@@ -415,6 +329,10 @@ final class InputShare {
         let board = NSPasteboard.general
         guard board.changeCount != lastChangeCount else { return }
         lastChangeCount = board.changeCount
+        // Dosya kopyalandıysa panoda adı da düz metin olarak durur; onu göndermek Windows'ta RDP'nin
+        // koyduğu dosya kaydını silip yapıştırmayı bozuyordu. Dosyalı panoya dokunulmaz.
+        let types = board.types ?? []
+        guard !types.contains(.fileURL), !types.contains(NSPasteboard.PasteboardType("NSFilenamesPboardType")) else { return }
         guard let text = board.string(forType: .string), text != lastReceived, text.utf8.count <= 1_000_000 else { return }
         lastReceived = nil
         links.values.forEach { $0.send(.clipboard(text)) }
@@ -475,5 +393,162 @@ final class InputShare {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         CFMachPortInvalidate(tap)
         if let box = boxes.removeValue(forKey: tap) { Unmanaged.passUnretained(box).release() }
+    }
+}
+
+/// Windows'tayken klavye, tık, hareket ve kaydırmayı yakalayıp etkin bağlantıya gönderen musluk.
+///
+/// Kendi iş parçacığında ve run loop'unda çalışır: ana iş parçacığı o an meşgulse (zamanlayıcı,
+/// ayarlar penceresi) hareket beklemesin. Bağlantıya gönderme `ShareLink`'in kuyruğunda; geçiş
+/// kısayolu ve Esc ana iş parçacığına bildirilir.
+final class CaptureRelay: @unchecked Sendable {
+    var onSlot: (@Sendable (Int) -> Void)?
+    var onEscape: (@Sendable () -> Void)?
+
+    private let lock = NSLock()
+    private var link: ShareLink?
+    private var frozen = CGPoint.zero
+    private var wheel = WheelAccumulator()
+    private var swallowedKeyUps: Set<Int> = []
+    private var escapes: [TimeInterval] = []
+    private var tap: CFMachPort?
+    private var runLoop: CFRunLoop?
+
+    /// Musluğu kurar; kurulamazsa (izin yoksa) false.
+    func start(link: ShareLink, frozen: CGPoint) -> Bool {
+        lock.lock()
+        self.link = link
+        self.frozen = frozen
+        wheel = WheelAccumulator()
+        swallowedKeyUps = []
+        escapes = []
+        lock.unlock()
+        let ready = DispatchSemaphore(value: 0)
+        var created = false
+        let thread = Thread { [self] in
+            let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                        .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged,
+                                        .otherMouseDragged, .scrollWheel, .keyDown, .keyUp, .flagsChanged]
+            let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+            guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                let relay = Unmanaged<CaptureRelay>.fromOpaque(context).takeUnretainedValue()
+                return relay.handle(type: type, event: event) ? Unmanaged.passUnretained(event) : nil
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
+                ready.signal()
+                return
+            }
+            let source = CFMachPortCreateRunLoopSource(nil, port, 0)
+            let loop = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(loop, source, .commonModes)
+            CGEvent.tapEnable(tap: port, enable: true)
+            lock.lock()
+            tap = port
+            runLoop = loop
+            lock.unlock()
+            created = true
+            ready.signal()
+            CFRunLoopRun()
+            CFRunLoopRemoveSource(loop, source, .commonModes)
+            CFMachPortInvalidate(port)
+        }
+        thread.name = "Berth paylaşım"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+        return created
+    }
+
+    func retarget(_ link: ShareLink) {
+        lock.lock()
+        self.link = link
+        swallowedKeyUps = []
+        lock.unlock()
+    }
+
+    func stop() {
+        lock.lock()
+        let port = tap, loop = runLoop
+        tap = nil
+        runLoop = nil
+        link = nil
+        lock.unlock()
+        if let port { CGEvent.tapEnable(tap: port, enable: false) }
+        if let loop { CFRunLoopStop(loop) }
+    }
+
+    /// `false`: olay yutulur (Mac'e geçmez).
+    private func handle(type: CGEventType, event: CGEvent) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return true
+        default: break
+        }
+        guard let link else { return true }
+        switch type {
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            let dx = Int(event.getIntegerValueField(.mouseEventDeltaX)), dy = Int(event.getIntegerValueField(.mouseEventDeltaY))
+            if dx != 0 || dy != 0 { link.sendMove(dx: dx, dy: dy) }
+            // Fareden ayırma her zaman tutmuyor: imleç kaydıysa yerine geri alınır.
+            let location = event.location
+            if abs(location.x - frozen.x) > 0.5 || abs(location.y - frozen.y) > 0.5 { CGWarpMouseCursorPosition(frozen) }
+        case .leftMouseDown, .leftMouseUp:
+            link.send(.button(.left, down: type == .leftMouseDown))
+        case .rightMouseDown, .rightMouseUp:
+            link.send(.button(.right, down: type == .rightMouseDown))
+        case .otherMouseDown, .otherMouseUp:
+            let number = event.getIntegerValueField(.mouseEventButtonNumber)
+            let button: ShareButton = number == 3 ? .back : number == 4 ? .forward : .middle
+            link.send(.button(button, down: type == .otherMouseDown))
+        case .scrollWheel:
+            let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
+            let y = continuous ? event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1) : Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1)) * 40
+            let x = continuous ? event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2) : Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2)) * 40
+            let units = wheel.feed(pixelsY: y, pixelsX: x)
+            if units.dy != 0 || units.dx != 0 { link.send(.wheel(dy: units.dy, dx: units.dx)) }
+        case .keyDown, .keyUp:
+            let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+            if type == .keyUp, swallowedKeyUps.remove(keyCode) != nil { return false }
+            if type == .keyDown {
+                let flags = event.flags
+                let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                if let slot = ShareHotKeys.slot(keyCode: keyCode, control: flags.contains(.maskControl), option: flags.contains(.maskAlternate),
+                                                command: flags.contains(.maskCommand), shift: flags.contains(.maskShift)) {
+                    swallowedKeyUps.insert(keyCode)
+                    if !repeated, let onSlot { DispatchQueue.main.async { onSlot(slot) } }
+                    return false
+                }
+                if keyCode == kVK_Escape, !repeated {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    escapes = escapes.filter { now - $0 < 1 } + [now]
+                    if escapes.count >= 3 {
+                        escapes = []
+                        if let onEscape { DispatchQueue.main.async { onEscape() } }
+                        return false
+                    }
+                }
+            }
+            sendKey(keyCode: keyCode, down: type == .keyDown, event: event, to: link)
+        case .flagsChanged:
+            let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+            if keyCode == kVK_CapsLock {
+                sendKey(keyCode: keyCode, down: true, event: event, to: link)
+                sendKey(keyCode: keyCode, down: false, event: event, to: link)
+            } else if let mask = ShareKeyMap.modifierMasks[keyCode] {
+                sendKey(keyCode: keyCode, down: event.flags.rawValue & mask != 0, event: event, to: link)
+            }
+        default: break
+        }
+        return false
+    }
+
+    private func sendKey(keyCode: Int, down: Bool, event: CGEvent, to link: ShareLink) {
+        let keyboardType = UInt32(event.getIntegerValueField(.keyboardEventKeyboardType))
+        let iso = KBGetLayoutType(Int16(truncatingIfNeeded: keyboardType)) == kKeyboardISO
+        guard let scan = ShareKeyMap.scan(forKeyCode: keyCode, iso: iso) else { return }
+        link.send(.key(scan: scan.code, extended: scan.extended, down: down))
     }
 }

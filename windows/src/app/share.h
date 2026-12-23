@@ -16,6 +16,22 @@
 #include <vector>
 #include "text.h"
 
+/// Bağlantı boyunca saklanan AES-256-GCM anahtarı (BCrypt anahtar tutamacı).
+class GcmKey {
+public:
+    GcmKey() = default;
+    GcmKey(const GcmKey&) = delete;
+    GcmKey& operator=(const GcmKey&) = delete;
+    ~GcmKey();
+    bool set(const std::vector<uint8_t>& key);
+    void reset();
+    bool valid() const { return handle_ != nullptr; }
+    void* handle() const { return handle_; }
+
+private:
+    void* handle_ = nullptr;
+};
+
 class InputShareLink {
 public:
     ~InputShareLink();
@@ -47,7 +63,7 @@ private:
     std::wstring host_, token_;
 
     // Oturum (ağ iş parçacığı; gönderme sendLock_ altında).
-    std::vector<uint8_t> sendKey_, receiveKey_;
+    GcmKey sendKey_, receiveKey_;
     uint64_t sendCounter_ = 0, receiveCounter_ = 0;
     std::atomic<bool> ready_{false};
 

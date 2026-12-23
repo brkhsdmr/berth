@@ -41,7 +41,11 @@ final class RemoteBridge: @unchecked Sendable {
             self.blocked = Set(blocked.map { $0.lowercased() })
             guard self.listener == nil else { return }
             do {
-                let parameters = NWParameters.tcp
+                // Nagle kapalı: klavye-fare paylaşımında küçük ve sık çerçeveler biriktirilmeden gitsin
+                // (onay beklerken 40–200 ms takılıyordu).
+                let tcp = NWProtocolTCP.Options()
+                tcp.noDelay = true
+                let parameters = NWParameters(tls: nil, tcp: tcp)
                 parameters.allowLocalEndpointReuse = true
                 let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: Self.port)!)
                 listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }

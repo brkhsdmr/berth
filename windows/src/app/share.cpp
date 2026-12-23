@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <bcrypt.h>
+#include <shlobj.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -46,19 +47,45 @@ Bytes hkdf(const Bytes& salt, const Bytes& ikm, const Bytes& info, size_t length
     return okm;
 }
 
+/// AES-GCM sağlayıcısı süreç boyunca bir kez açılır (her iletide açmak, saniyede yüz hareketin
+/// her birine gereksiz iş ve titreşim katıyordu).
+BCRYPT_ALG_HANDLE aesProvider() {
+    static BCRYPT_ALG_HANDLE alg = [] {
+        BCRYPT_ALG_HANDLE h = nullptr;
+        if (BCryptOpenAlgorithmProvider(&h, BCRYPT_AES_ALGORITHM, nullptr, 0) != 0) return BCRYPT_ALG_HANDLE(nullptr);
+        BCryptSetProperty(h, BCRYPT_CHAINING_MODE, PUCHAR(BCRYPT_CHAIN_MODE_GCM), sizeof(BCRYPT_CHAIN_MODE_GCM), 0);
+        return h;
+    }();
+    return alg;
+}
+}
+
+GcmKey::~GcmKey() { reset(); }
+
+void GcmKey::reset() {
+    if (handle_) BCryptDestroyKey(BCRYPT_KEY_HANDLE(handle_));
+    handle_ = nullptr;
+}
+
+bool GcmKey::set(const std::vector<uint8_t>& key) {
+    reset();
+    BCRYPT_KEY_HANDLE h = nullptr;
+    if (!aesProvider() || BCryptGenerateSymmetricKey(aesProvider(), &h, nullptr, 0, const_cast<PUCHAR>(key.data()), ULONG(key.size()), 0) != 0) return false;
+    handle_ = h;
+    return true;
+}
+
+namespace {
 /// AES-256-GCM; nonce 4 sıfır bayt + 8 bayt büyük sonlu sayaç. Mühürlerken etiket sona eklenir,
 /// açarken sondaki 16 bayt etikettir. Açılamazsa boş döner ve `ok` false olur.
-Bytes gcm(const Bytes& key, uint64_t counter, const Bytes& input, bool encrypt, bool& ok) {
+Bytes gcm(const GcmKey& key, uint64_t counter, const Bytes& input, bool encrypt, bool& ok) {
     ok = false;
     Bytes out;
-    if (!encrypt && input.size() < 16) return out;
+    if (!key.valid() || (!encrypt && input.size() < 16)) return out;
     uint8_t nonce[12] = {};
     for (int i = 0; i < 8; ++i) nonce[4 + i] = uint8_t(counter >> (56 - 8 * i));
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_KEY_HANDLE handle = nullptr;
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_AES_ALGORITHM, nullptr, 0) != 0) return out;
-    BCryptSetProperty(alg, BCRYPT_CHAINING_MODE, PUCHAR(BCRYPT_CHAIN_MODE_GCM), sizeof(BCRYPT_CHAIN_MODE_GCM), 0);
-    if (BCryptGenerateSymmetricKey(alg, &handle, nullptr, 0, const_cast<PUCHAR>(key.data()), ULONG(key.size()), 0) == 0) {
+    BCRYPT_KEY_HANDLE handle = BCRYPT_KEY_HANDLE(key.handle());
+    {
         uint8_t tag[16] = {};
         size_t bodySize = encrypt ? input.size() : input.size() - 16;
         if (!encrypt) std::memcpy(tag, input.data() + bodySize, 16);
@@ -79,9 +106,7 @@ Bytes gcm(const Bytes& key, uint64_t counter, const Bytes& input, bool encrypt, 
         } else {
             out.clear();
         }
-        BCryptDestroyKey(handle);
     }
-    BCryptCloseAlgorithmProvider(alg, 0);
     return out;
 }
 
@@ -192,6 +217,29 @@ void key(uint16_t scan, bool extended, bool down) {
 }
 
 constexpr UINT kClipboardStop = WM_APP + 1;
+
+bool fileOnClipboard() {
+    static const UINT descriptor = RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW);
+    return IsClipboardFormatAvailable(CF_HDROP) || (descriptor && IsClipboardFormatAvailable(descriptor));
+}
+
+std::wstring currentClipboardText(HWND owner) {
+    std::wstring text;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (OpenClipboard(owner)) {
+            if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+                if (auto* chars = static_cast<const wchar_t*>(GlobalLock(data))) {
+                    text = chars;
+                    GlobalUnlock(data);
+                }
+            }
+            CloseClipboard();
+            break;
+        }
+        Sleep(10);
+    }
+    return text;
+}
 }
 
 // MARK: Bağlantı
@@ -234,7 +282,7 @@ void InputShareLink::setStatus(const std::wstring& s) {
 bool InputShareLink::sendMessage(const Bytes& plain) {
     std::lock_guard<std::mutex> guard(sendLock_);
     unsigned long long s = socket_.load();
-    if (s == ~0ull || sendKey_.empty()) return false;
+    if (s == ~0ull || !sendKey_.valid()) return false;
     bool ok = false;
     Bytes body = gcm(sendKey_, sendCounter_, plain, true, ok);
     if (!ok) return false;
@@ -304,8 +352,8 @@ void InputShareLink::run(std::wstring host, std::string token) {
                     Bytes keys = hkdf(Bytes(token.begin(), token.end()), shared, info, 64);
                     {
                         std::lock_guard<std::mutex> guard(sendLock_);
-                        receiveKey_.assign(keys.begin(), keys.begin() + 32); // Mac → Windows
-                        sendKey_.assign(keys.begin() + 32, keys.end());      // Windows → Mac
+                        receiveKey_.set(Bytes(keys.begin(), keys.begin() + 32)); // Mac → Windows
+                        sendKey_.set(Bytes(keys.begin() + 32, keys.end()));      // Windows → Mac
                         sendCounter_ = receiveCounter_ = 0;
                     }
                     handshake = true;
@@ -362,7 +410,8 @@ void InputShareLink::run(std::wstring host, std::string token) {
             {
                 std::lock_guard<std::mutex> guard(sendLock_);
                 if (socket_.exchange(~0ull) != ~0ull) closesocket(s);
-                sendKey_.clear();
+                sendKey_.reset();
+                receiveKey_.reset();
             }
             if (running_ && !denied && !blocked) setStatus(tx(L"Bağlantı koptu; yeniden denenecek.", L"Connection lost; will retry."));
         }
@@ -438,6 +487,13 @@ void InputShareLink::handle(const Bytes& m) {
     case 'C': {
         std::wstring text = fromUtf8(std::string(m.begin() + 1, m.end()));
         HWND owner = clipboardWindow_.load();
+        // Panoda dosya varsa (ör. RDP ile kopyalanmış) ya da metin zaten aynıysa dokunulmaz: üzerine
+        // yazmak dosya kaydını ve biçimli metni siler.
+        if (fileOnClipboard() || currentClipboardText(owner) == text) {
+            std::lock_guard<std::mutex> guard(lock_);
+            lastReceived_ = text;
+            break;
+        }
         {
             std::lock_guard<std::mutex> guard(lock_);
             lastReceived_ = text;
@@ -530,7 +586,7 @@ void InputShareLink::clipboardLoop() {
 }
 
 void InputShareLink::sendClipboard() {
-    if (!ready_) return;
+    if (!ready_ || fileOnClipboard()) return; // Dosya kopyalandıysa adını metin olarak gönderme.
     std::wstring text;
     for (int attempt = 0; attempt < 10; ++attempt) {
         if (OpenClipboard(clipboardWindow_.load())) {
@@ -572,9 +628,11 @@ bool InputShareLink::selfTest() {
     Bytes keys = hkdf(Bytes(token.begin(), token.end()), shared, info, 64);
     bool okm = keys == hex("7b03c347b8ff458ed8c2415a4fbc3a968de1787fda5afe5bce3d09707267e6eb45fd15859f0831d6e28c0b996b579b3dfe93a848df0db5b79ac61638b856f6cf");
     bool ok = false;
-    Bytes sealed = gcm(Bytes(keys.begin(), keys.begin() + 32), 0, {0x50}, true, ok);
+    GcmKey key;
+    key.set(Bytes(keys.begin(), keys.begin() + 32));
+    Bytes sealed = gcm(key, 0, {0x50}, true, ok);
     bool seal = ok && sealed == hex("e599deb1f03619baa1e29fc0ea4878d009");
-    Bytes opened = gcm(Bytes(keys.begin(), keys.begin() + 32), 0, sealed, false, ok);
+    Bytes opened = gcm(key, 0, sealed, false, ok);
     bool open = ok && opened == Bytes{0x50};
     return okm && seal && open && unbase64(base64(shared)) == shared;
 }
