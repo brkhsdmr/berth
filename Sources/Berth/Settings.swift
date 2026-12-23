@@ -29,13 +29,6 @@ final class AppSettings: ObservableObject {
         static let swapWholeRegion = "swapWholeRegion"
         static let cycleSoloKey = "cycleSoloKey"
         static let cycleSameAppOnly = "cycleSameAppOnly"
-        static let splitHandle = "splitHandleEnabled"
-        static let splitHandlePosition = "splitHandlePosition"
-        static let splitHandleLine = "splitHandleLineVisible"
-        static let regionMenu = "regionMenuEnabled"
-        static let regionPalette = "regionPaletteEnabled"
-        static let regionPaletteHover = "regionPaletteHover"
-        static let regionDock = "regionDockEnabled"
         static let fullScreenDock = "fullScreenDockEnabled"
         static let fullScreenDockInWindowsApp = "fullScreenDockInWindowsApp"
         static let fullScreenMenuBarInWindowsApp = "fullScreenMenuBarInWindowsApp"
@@ -58,9 +51,6 @@ final class AppSettings: ObservableObject {
         static let shortcutEnabled = "shortcutEnabled"
         static let remoteBridge = "remoteBridgeEnabled"
         static let remoteToken = "remoteToken"
-        static let inputShare = "inputShareEnabled"
-        static let inputShareSides = "inputShareSides"
-        static let inputShareClipboard = "inputShareClipboard"
         static let remoteSessions = "remoteSessionNames"
         static let blockedRemotes = "remoteBlockedNames"
         static let sessionAliases = "remoteSessionAliases"
@@ -160,38 +150,6 @@ final class AppSettings: ObservableObject {
     @Published private(set) var remoteToken: String
     /// Şu an bağlı Windows bilgisayarları (kaydedilmez).
     @Published var connectedRemotes: [String] = []
-    /// Klavye ve fareyi ağdaki Windows ile paylaşma (`InputShare`).
-    @Published var inputShareEnabled: Bool {
-        didSet { UserDefaults.standard.set(inputShareEnabled, forKey: Key.inputShare); onInputShareChange?() }
-    }
-    /// Bilgisayar adı → monitördeki yeri ("left" / "right").
-    @Published var inputShareSides: [String: String] {
-        didSet { UserDefaults.standard.set(inputShareSides, forKey: Key.inputShareSides) }
-    }
-    var inputShareSideMap: [String: ShareEdge] {
-        inputShareSides.compactMapValues { $0 == "left" ? .left : $0 == "right" ? .right : nil }
-    }
-    /// Yeni bağlanan bilgisayara boş yeri verir (ilk sol, sonra sağ).
-    func assignInputShareSide(_ name: String) {
-        guard inputShareSides[name] == nil else { return }
-        let used = Set(inputShareSides.values)
-        inputShareSides[name] = used.contains("left") ? (used.contains("right") ? "right" : "right") : "left"
-    }
-    func inputShareSide(for name: String) -> Binding<String> {
-        Binding(get: { self.inputShareSides[name] ?? "left" }, set: { side in
-            var sides = self.inputShareSides
-            // Aynı yerdeki öbür bilgisayar karşı yana geçer.
-            for (other, value) in sides where other != name && value == side { sides[other] = side == "left" ? "right" : "left" }
-            sides[name] = side
-            self.inputShareSides = sides
-        })
-    }
-    @Published var inputShareClipboard: Bool {
-        didSet { UserDefaults.standard.set(inputShareClipboard, forKey: Key.inputShareClipboard); onInputShareChange?() }
-    }
-    /// Arayüzde gösterilen paylaşım durumu.
-    @Published var inputShareState: InputShare.State = .off
-    var onInputShareChange: (() -> Void)?
 
     /// Bilgisayar adı (küçük harf) → Windows App'teki oturum adı. Oturum başlığı bilgisayarın
     /// Windows adını taşımıyorsa hareketin hangi bilgisayara gideceği buradan bulunur.
@@ -400,35 +358,6 @@ final class AppSettings: ObservableObject {
         }
     }
     var onCycleSoloKeyChange: ((SoloModifierKey) -> Void)?
-    /// Yan yana iki bölgenin arasında bölme tutamacı (`SplitHandles`).
-    @Published var splitHandleEnabled: Bool {
-        didSet { UserDefaults.standard.set(splitHandleEnabled, forKey: Key.splitHandle); onSplitHandleChange?() }
-    }
-    @Published var splitHandlePosition: SplitHandles.Position {
-        didSet { UserDefaults.standard.set(splitHandlePosition.rawValue, forKey: Key.splitHandlePosition); onSplitHandleChange?() }
-    }
-    /// Tutamaç dururken ince çizgi görünsün mü (görünmezse imleç gelince açılır).
-    @Published var splitHandleLineVisible: Bool {
-        didSet { UserDefaults.standard.set(splitHandleLineVisible, forKey: Key.splitHandleLine); onSplitHandleChange?() }
-    }
-    var onSplitHandleChange: (() -> Void)?
-    /// Menü çubuğunda bölge kontrolü (`RegionMenu`).
-    @Published var regionMenuEnabled: Bool {
-        didSet { UserDefaults.standard.set(regionMenuEnabled, forKey: Key.regionMenu); onRegionMenuChange?() }
-    }
-    var onRegionMenuChange: (() -> Void)?
-    /// Ekrana sabitlenen bölge paleti (`RegionPalette`); düğmeler tıkla mı üzerinde durunca mı.
-    @Published var regionPaletteEnabled: Bool {
-        didSet { UserDefaults.standard.set(regionPaletteEnabled, forKey: Key.regionPalette); onRegionPaletteChange?() }
-    }
-    @Published var regionPaletteHover: Bool {
-        didSet { UserDefaults.standard.set(regionPaletteHover, forKey: Key.regionPaletteHover); onRegionPaletteChange?() }
-    }
-    /// Berth'in Dock simgesinde bölge menüsü (`RegionPalette`, Dock kipi).
-    @Published var regionDockEnabled: Bool {
-        didSet { UserDefaults.standard.set(regionDockEnabled, forKey: Key.regionDock); onRegionPaletteChange?() }
-    }
-    var onRegionPaletteChange: (() -> Void)?
     /// Katman geçişi yalnızca odaktaki uygulamanın pencereleri arasında mı.
     @Published var cycleSameAppOnly: Bool {
         didSet { UserDefaults.standard.set(cycleSameAppOnly, forKey: Key.cycleSameAppOnly) }
@@ -484,9 +413,6 @@ final class AppSettings: ObservableObject {
         hotCornerDelay = defaults.object(forKey: Key.hotCornerDelay) as? Double ?? 0
         shortcutEnabled = defaults.object(forKey: Key.shortcutEnabled) as? Bool ?? true
         remoteBridgeEnabled = defaults.object(forKey: Key.remoteBridge) as? Bool ?? false
-        inputShareEnabled = defaults.object(forKey: Key.inputShare) as? Bool ?? false
-        inputShareSides = defaults.dictionary(forKey: Key.inputShareSides) as? [String: String] ?? [:]
-        inputShareClipboard = defaults.object(forKey: Key.inputShareClipboard) as? Bool ?? true
         let token = defaults.string(forKey: Key.remoteToken).flatMap { $0.isEmpty ? nil : $0 } ?? Self.makeToken()
         defaults.set(token, forKey: Key.remoteToken)
         remoteToken = token
@@ -529,13 +455,6 @@ final class AppSettings: ObservableObject {
         swapWholeRegion = defaults.object(forKey: Key.swapWholeRegion) as? Bool ?? true
         cycleSoloKey = defaults.string(forKey: Key.cycleSoloKey).flatMap(SoloModifierKey.init(rawValue:)) ?? .off
         cycleSameAppOnly = defaults.object(forKey: Key.cycleSameAppOnly) as? Bool ?? false
-        splitHandleEnabled = defaults.object(forKey: Key.splitHandle) as? Bool ?? false
-        splitHandlePosition = defaults.string(forKey: Key.splitHandlePosition).flatMap(SplitHandles.Position.init(rawValue:)) ?? .top
-        splitHandleLineVisible = defaults.object(forKey: Key.splitHandleLine) as? Bool ?? true
-        regionMenuEnabled = defaults.object(forKey: Key.regionMenu) as? Bool ?? false
-        regionPaletteEnabled = defaults.object(forKey: Key.regionPalette) as? Bool ?? false
-        regionPaletteHover = defaults.object(forKey: Key.regionPaletteHover) as? Bool ?? false
-        regionDockEnabled = defaults.object(forKey: Key.regionDock) as? Bool ?? false
     }
 
     func setSwapShortcut(_ next: Shortcut) -> Bool {
@@ -866,30 +785,10 @@ private struct OpenTab: View {
                     Text(tx("Bölgedeki tüm uygulamalar", "All apps in the area")).tag(false)
                     Text(tx("Yalnız odaktaki uygulama", "Only the focused app")).tag(true)
                 }
-                Toggle(tx("Dock'taki Berth simgesinde bölge menüsü (tıkla: yer değiştir)", "Area menu on Berth's Dock icon (click: swap)"), isOn: $settings.regionDockEnabled)
-                if settings.regionDockEnabled {
-                    Text(tx("Berth'i Uygulamalar klasöründen Dock'a sürükleyip bırakın.", "Drag Berth from Applications to the Dock."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Toggle(tx("Ekrana sabitlenen yuvarlak simge (tıkla: yer değiştir, üzerine gel: menü, sürükle: taşı)", "Pinned round button (click: swap, hover: menu, drag: move)"), isOn: $settings.regionPaletteEnabled)
-                if settings.regionPaletteEnabled || settings.regionDockEnabled {
-                    Picker(tx("Palet düğmeleri", "Palette buttons"), selection: $settings.regionPaletteHover) {
-                        Text(tx("Tıklayınca", "On click")).tag(false)
-                        Text(tx("Tıklayınca ya da üzerinde durunca (0,4 sn)", "On click or hover (0.4 s)")).tag(true)
-                    }
-                }
-                Toggle(tx("Menü çubuğunda ⇄ simgesi: üzerinde durunca yer değiştir, tıklayınca bölgeler", "⇄ in the menu bar: hover to swap, click for areas"), isOn: $settings.regionMenuEnabled)
-                Toggle(tx("Bölme çizgisinde tutamaç göster", "Show a handle on the divider"), isOn: $settings.splitHandleEnabled)
-                if settings.splitHandleEnabled {
-                    Picker(tx("Tutamacın yeri", "Handle position"), selection: $settings.splitHandlePosition) {
-                        ForEach(SplitHandles.Position.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    Toggle(tx("Dururken ince çizgi olarak görünsün", "Show as a thin line when idle"), isOn: $settings.splitHandleLineVisible)
-                }
             } header: {
                 Text(tx("Yan yana pencereler", "Side-by-side windows"))
             } footer: {
-                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Bölge, ekranın o yarısında üst üste duran pencerelerdir. Katman geçişi bölgedeki en alttaki pencereyi öne alır; tekrarlandıkça hepsi sırayla gelir. Tutamaç, yan yana iki bölgenin arasındaki çizgide durur: üzerine gelince ◀ ⇄ ▶ düğmeleri açılır; sürükleyince çizgi kayar ve iki taraf birlikte boyutlanır, çift tık eşitler. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Microsoft klavyede AltGr, Ctrl/⌘ eşlemesine göre sağ ⌃ olabilir. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The area is the windows stacked on that half of the screen. Cycling brings the bottom window of the area to the front; repeat to go through them all. The handle sits on the line between two side-by-side areas: hover for ◀ ⇄ ▶; drag it to move the divider and resize both sides, double-click to make them even. The single key works when tapped on its own; typing characters with it doesn't trigger it. On a Microsoft keyboard AltGr may act as right ⌃, depending on your modifier mapping. Both are off while Windows App is in front, so the keys go to Windows."))
+                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Bölge, ekranın o yarısında üst üste duran pencerelerdir. Katman geçişi bölgedeki en alttaki pencereyi öne alır; tekrarlandıkça hepsi sırayla gelir. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Microsoft klavyede AltGr, Ctrl/⌘ eşlemesine göre sağ ⌃ olabilir. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The area is the windows stacked on that half of the screen. Cycling brings the bottom window of the area to the front; repeat to go through them all. The single key works when tapped on its own; typing characters with it doesn't trigger it. On a Microsoft keyboard AltGr may act as right ⌃, depending on your modifier mapping. Both are off while Windows App is in front, so the keys go to Windows."))
                     .font(.callout).foregroundStyle(.secondary)
             }
 
@@ -1021,15 +920,6 @@ private struct WindowsTab: View {
         return settings.remoteBridgeEnabled ? tx("Windows'taki uygulamanın bağlanması bekleniyor.", "Waiting for Berth on Windows to connect.") : tx("Windows'a hareket gönderilmiyor.", "Gestures aren't sent to Windows.")
     }
 
-    private var shareStatus: String {
-        switch settings.inputShareState {
-        case .off: return tx("Kapalı", "Off")
-        case .waiting: return tx("Windows'taki Berth'in bağlanması bekleniyor", "Waiting for Berth on Windows to connect")
-        case .connected(let names): return tx("Bağlı: \(names.joined(separator: ", "))", "Connected: \(names.joined(separator: ", "))")
-        case .remote(let name, _): return tx("Klavye ve fare şu an \(name) bilgisayarında", "Keyboard and mouse are on \(name) now")
-        }
-    }
-
     var body: some View {
         Form {
             Section {
@@ -1057,8 +947,8 @@ private struct WindowsTab: View {
                 Text(tx("Windows klavyesinde macOS için yapılan eşleme (Ctrl → ⌘ gibi) uzak masaüstünde kalkar, tuşlar karşıya kendi adlarıyla gider. Windows App arkaya geçince eşleme geri gelir. Dahili klavyeye dokunulmaz.",
                         "A Mac mapping on a Windows keyboard (like Ctrl → ⌘) is lifted in the remote desktop, so keys reach Windows as labeled. It comes back when Windows App moves to the background. The built-in keyboard isn't touched."))
                     .font(.callout).foregroundStyle(.secondary)
-                if settings.remoteBridgeEnabled || settings.inputShareEnabled {
-                    if settings.remoteBridgeEnabled, !settings.remoteSessionNames.isEmpty {
+                if settings.remoteBridgeEnabled {
+                    if !settings.remoteSessionNames.isEmpty {
                         TextField(tx("Oturum adları", "Session names"), text: $settings.remoteSessionNames, prompt: Text(tx("Boşsa: bu Mac'e bağlı Windows'larla eşleşen oturumlar", "If empty: sessions matching a Windows PC connected to this Mac")))
                     }
                     LabeledContent(tx("Bu Mac'in adı", "This Mac's name")) {
@@ -1089,27 +979,6 @@ private struct WindowsTab: View {
                 Text(tx("Uzak masaüstü (Windows)", "Remote desktop (Windows)"))
             } footer: {
                 Text(tx("Windows'taki Berth ayarlarına bu Mac'in adını ve kodu girin; bağlantıyı Windows'taki uygulama kurar. Ad bulunamıyorsa ya da bir VPN kullanıyorsanız, aynı ağdaki veya aynı modeme bağlı bilgisayardan bağlanmak için Mac'in adı yerine yerel ağ adresini (.local ya da IP) yazın. Birden çok Windows aynı kodla bağlanabilir. Windows App'te o oturum öndeyken yukarı kaydırma oradaki sahneyi açar ya da kapatır. Uygulamanın kurulu olmadığı oturumlarda Mac'in sahnesi açılır.", "Enter this Mac's name and the code in Berth's settings on Windows; the PC makes the connection. If the name can't be found or you use a VPN, enter the local network address (.local or IP) instead of the Mac's name to connect from a PC on the same network or router. Several Windows PCs can connect with the same code. While that session is in front in Windows App, swiping up opens or closes the scene there. In sessions without Berth, the Mac's scene opens."))
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle(tx("Bu Mac'in klavyesini ve faresini Windows ile paylaş", "Share this Mac's keyboard and mouse with Windows"), isOn: $settings.inputShareEnabled)
-                if settings.inputShareEnabled {
-                    ForEach(settings.inputShareSides.keys.sorted(), id: \.self) { name in
-                        Picker(name, selection: settings.inputShareSide(for: name)) {
-                            Text(tx("Monitörün solunda (⌃⌥2)", "Left of the monitor (⌃⌥2)")).tag("left")
-                            Text(tx("Monitörün sağında (⌃⌥3)", "Right of the monitor (⌃⌥3)")).tag("right")
-                        }
-                    }
-                    Toggle(tx("Panoyu eşitle (kopyala-yapıştır)", "Sync the clipboard (copy and paste)"), isOn: $settings.inputShareClipboard)
-                    LabeledContent(tx("Durum", "Status")) {
-                        Text(shareStatus).foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text(tx("Klavye ve fare paylaşımı", "Keyboard and mouse sharing"))
-            } footer: {
-                Text(tx("⌃⌥1 Mac'e, ⌃⌥2 soldaki, ⌃⌥3 sağdaki bilgisayara geçirir (Mac klavyesinde boşluğun yanındaki tuş + Option; Windows klavyesinde Ctrl+Alt). Mac'te Shift basılıyken imleci sol ya da sağ kenara itmek o yandaki bilgisayara; Windows'ta Shift basılıyken alt kenar ya da dış kenar (soldakinin solu, sağdakinin sağı) Mac'e, iç kenar öbür bilgisayara geçirir. Esc'e bir saniyede üç kez basmak da Mac'e döndürür. Windows'taki Berth'te bu Mac'in adresini ve kodu girip \"Mac'in klavyesini ve faresini kullan\"ı açın. Bağlantı şifrelidir, kod ağdan geçmez. Üç parmak hareketleri, ses ve parlaklık tuşları Mac'te kalır.",
-                        "⌃⌥1 switches to the Mac, ⌃⌥2 to the left PC and ⌃⌥3 to the right PC (on a Mac keyboard the key next to the space bar plus Option; on a Windows keyboard Ctrl+Alt). On the Mac, hold Shift and push the pointer against the left or right edge to go to that PC; in Windows, hold Shift and push against the bottom or outer edge to return to the Mac, or the inner edge to go to the other PC. Pressing Esc three times within a second also returns to the Mac. In Berth on Windows, enter this Mac's address and the code, then turn on \"Use the Mac's keyboard and mouse\". The connection is encrypted and the code never crosses the network. Three-finger gestures and the volume and brightness keys stay on the Mac."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             if settings.remoteBridgeEnabled {

@@ -185,12 +185,6 @@ final class RemoteKeyboardMapping {
         update()
     }
 
-    /// Klavye-fare paylaşımında denetim Windows'tayken: Windows App öndeymiş gibi eşleme kalkar
-    /// (ayardan bağımsız; Windows klavyesinin tuşları karşıya kendi adıyla gitmeli).
-    var forced = false {
-        didSet { if forced != oldValue { update() } }
-    }
-
     /// Berth kapanırken: kaldırılan eşlemeler geri gelir.
     func shutdown() {
         enabled = false
@@ -208,18 +202,17 @@ final class RemoteKeyboardMapping {
             }
             return
         }
-        let remoteInFront = forced || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.windowsAppID
-        let lift = enabled || forced
+        let remoteInFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.windowsAppID
         if remoteInFront, lifted.isEmpty {
             // Niteleme eşlemesi ayar açıksa, medya tuşları kendi ayarı kapalıysa kalkar.
             lifted = KeyboardModifiers.connected().filter { keyboard in
                 guard !keyboard.builtIn else { return false }
-                let modifiers = lift && !KeyboardModifiers.mapping(for: keyboard).isEmpty
+                let modifiers = enabled && !KeyboardModifiers.mapping(for: keyboard).isEmpty
                 let media = KeyboardModifiers.Media.isEnabled(keyboard) && !KeyboardModifiers.Media.inWindowsApp
                 return modifiers || media
             }
             for keyboard in lifted {
-                KeyboardModifiers.apply(lift ? [] : KeyboardModifiers.mapping(for: keyboard), to: keyboard, remote: true)
+                KeyboardModifiers.apply(enabled ? [] : KeyboardModifiers.mapping(for: keyboard), to: keyboard, remote: true)
             }
             if !lifted.isEmpty { DockTrace.log("klavye eslemesi kaldirildi: \(lifted.map(\.name))") }
         } else if !remoteInFront {

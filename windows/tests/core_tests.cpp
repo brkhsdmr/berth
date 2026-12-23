@@ -4,7 +4,6 @@
 #include <string>
 #include "../src/core/gesture.h"
 #include "../src/core/layout.h"
-#include "../src/core/x25519.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { ++checks; if (!(cond)) { ++failures; std::printf("HATA %s:%d %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -158,21 +157,6 @@ int main() {
         CHECK(two.feed(frame(0.3, 2)) == SwipeAction::None);
     }
 
-    // X25519: RFC 7748 bölüm 6.1 (Mac'te CryptoKit ile aynı sonuç).
-    {
-        auto bytes = [](const char* hex) {
-            std::vector<uint8_t> v;
-            for (size_t i = 0; hex[i] && hex[i + 1]; i += 2) v.push_back(uint8_t(std::stoi(std::string(hex + i, 2), nullptr, 16)));
-            return v;
-        };
-        auto alice = bytes("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
-        auto bobPublic = bytes("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
-        uint8_t out[32];
-        x25519::publicKey(out, alice.data());
-        CHECK(std::vector<uint8_t>(out, out + 32) == bytes("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"));
-        x25519::scalarmult(out, alice.data(), bobPublic.data());
-        CHECK(std::vector<uint8_t>(out, out + 32) == bytes("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"));
-    }
     std::printf("%d kontrol, %d hata\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

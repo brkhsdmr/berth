@@ -23,8 +23,6 @@ struct Settings {
     std::wstring remoteHost, remoteToken;
     /// Ayarlardan "Bağlantıyı kes" denince false; "Bağlan" ile yeniden açılır.
     bool remoteEnabled = true;
-    /// Mac'in klavyesini ve faresini kullan (InputShareLink); aynı adres ve kodla bağlanır.
-    bool shareInput = false;
     /// Arayüz dili; text::Language. Yeniden başlatınca geçerli olur.
     int language = 0;
 
@@ -73,8 +71,6 @@ public:
         std::function<bool(LayoutEdit edit, int index, const std::wstring& name, UINT mods, UINT key)> editLayout;
         /// Mac bağlantısının durumu.
         std::function<std::wstring()> remoteStatus;
-        /// Klavye-fare paylaşımının durumu.
-        std::function<std::wstring()> shareStatus;
     };
 
     void show(HINSTANCE instance, const Settings& current, Callbacks callbacks);
@@ -126,8 +122,7 @@ private:
     std::vector<Callbacks::PinRow> pinRows_;
     int selectedPin_ = -1;
     RECT navRects_[5]{}, cornerDots_[4]{}, cornerScreen_{}, pinStrip_{}, listFrame_{};
-    int statusCard_ = -1, shortcutCard_ = -1, shareCard_ = -1;
-    std::wstring shareStatus_;
+    int statusCard_ = -1, shortcutCard_ = -1;
     std::vector<std::pair<int, ButtonKind>> buttons_;
     std::vector<std::pair<int, bool>> toggles_;
     /// Çerçevesini kendimiz çizdiğimiz yazı kutuları.

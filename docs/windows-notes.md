@@ -69,9 +69,3 @@ Davranış Mac'teki gibidir (docs/mac-notes.md). Windows'a özgü olanlar:
 - `SetForegroundWindow` masaüstü değiştirmiyor; önce masaüstüne geçmek gerekiyor.
 - Görev çubuğu düğmeleri UI Automation ile uygulama kimliği ve konumuyla okunuyor.
 - Görev çubuğu simgesinin üstünde Windows'un kendi önizlemesi de açılıyor ve 24H2'den beri yerleşik ayarla kapanmıyor (`ExtendedUIHoverTime` ve `TaskbarNoThumbnail` denendi, etkisiz). Bu önizleme ayrı bir pencere değil, görev çubuğunun içinde çiziliyor. Panel bu yüzden onun üstünde (yaklaşık 171 nokta yukarıda) açılır; aradaki koridor panelden sayılır. Görev çubuğu sola ya da sağa yaslıyken Windows kartları alt alta dizer ve önizleme yaklaşık 202 nokta yana taşar. Panel de onun yanında açılır, kartlar tek sütunda en çok 6 tane olur, ekranın yüksekliğine sığmayanlar gösterilmez.
-
-## Mac'in klavyesini ve faresini kullanma
-
-Ayarlar > Mac bağlantısı > "Mac'in klavyesini ve faresini kullan" (`shareInput`). Aynı adres ve kodla ikinci bir bağlantı (`InputShareLink`, src/app/share.cpp) açılır; protokol ve şifreleme Mac'teki docs/mac-notes.md "Klavye ve fare paylaşımı" bölümünde. Hareket mutlak `SendInput` (`MOUSEEVENTF_VIRTUALDESK`) ile basılır: Mac zaten ivmelendirdiği için göreli hareket Windows'ta bir kez daha ivmelenirdi. Tuşlar tarama koduyla gider, karakteri Windows'un dizilimi üretir. Shift basılıyken imleç bir kenara 30 piksel itilince Mac'e `exit` gider. Pano `AddClipboardFormatListener` ile izlenir. Yönetici olarak çalışan pencerelere ve kilit ekranına basılamaz (UIPI).
-
-`settings.ini` dar karakterli `wofstream` ile yazılıyor: elle düzenlerken UTF-16 kaydetmek dosyayı okunmaz yapar.

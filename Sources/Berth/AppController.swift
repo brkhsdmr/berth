@@ -68,13 +68,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private var swapHotKey: GlobalHotKey?
     private let swapSoloKey = SoloKeyTrigger()
     private let cycleSoloKey = SoloKeyTrigger()
-    let splitHandles = SplitHandles()
-    let regionMenu = RegionMenu()
-    let regionPalette = RegionPalette()
     let screenDocks = ScreenDocks()
-    let regionDock = RegionPalette(mode: .dock)
-    /// Dock'taki Berth simgesine tıklanınca odak geri verilecek uygulama.
-    private var lastOtherApp: NSRunningApplication?
     private var registeredShortcut: Shortcut?
     private var statusItem: NSStatusItem?
     private var observers: [NSObjectProtocol] = []
@@ -134,11 +128,6 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
                 DockTrace.log("yok sayildi: sahne acik=\(self.isOpen) yerlestirme=\(self.isPlacingSpace)")
                 return
             }
-            if self.settings.regionDockEnabled, let item, item.bundleID == Bundle.main.bundleIdentifier {
-                self.dockPreview.dockItemChanged(nil)
-                self.regionDock.dockHovered(item.frame)
-                return
-            }
             guard self.settings.dockPreviewsEnabled else { return }
             self.dockPreview.dockItemChanged(item)
         }
@@ -157,7 +146,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onDockPreviewsChange = { [weak self] enabled in
             guard let self else { return }
-            if enabled || self.settings.regionDockEnabled || self.settings.berthDockEnabled { self.dockWatcher.start() } else { self.dockWatcher.stop() }
+            if enabled || self.settings.berthDockEnabled { self.dockWatcher.start() } else { self.dockWatcher.stop() }
             if !enabled { self.dockPreview.hide() }
         }
         dockPreview.stripFrame = { [weak self] in self?.fullScreenDock.frame }
@@ -283,60 +272,6 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onCycleSoloKeyChange = { [weak self] key in self?.cycleSoloKey.configure(key: key) }
         cycleSoloKey.configure(key: settings.cycleSoloKey)
-        splitHandles.states = { [weak self] in self?.splitStates() ?? [] }
-        splitHandles.onSwap = { [weak self] display in
-            guard let self, let context = self.splitContext(display: display) else { return }
-            self.swapRegions(context.left, context.right, windows: context.windows)
-        }
-        splitHandles.onCycle = { [weak self] display, side in
-            guard let self, let context = self.splitContext(display: display) else { return }
-            self.cycleRegion(anchor: side == .left ? context.left : context.right, windows: context.windows)
-        }
-        splitHandles.onResize = { [weak self] display, x in
-            guard let self, let context = self.splitContext(display: display) else { return }
-            self.resizeRegions(left: context.leftMembers, right: context.rightMembers, to: context.split.resized(to: x))
-        }
-        splitHandles.onEven = { [weak self] display in
-            guard let self, let context = self.splitContext(display: display) else { return }
-            self.resizeRegions(left: context.leftMembers, right: context.rightMembers, to: context.split.resized(to: context.split.evenDivider))
-        }
-        regionMenu.snapshot = { [weak self] display in self?.regionSnapshot(display: display) }
-        regionMenu.onSwap = { [weak self] display in self?.splitHandles.onSwap?(display) }
-        regionMenu.onCycle = { [weak self] display, side in self?.splitHandles.onCycle?(display, side) }
-        regionMenu.onRaise = { item in
-            guard let element = WindowActivator.windowElements(pid: item.pid)[item.id] else { return }
-            try? WindowActivator.raise(element, pid: item.pid)
-        }
-        regionMenu.onRatio = { [weak self] display, ratio in
-            guard let self, let context = self.splitContext(display: display) else { return }
-            let x = context.split.left.minX + ratio * (context.split.right.maxX - context.split.left.minX)
-            self.resizeRegions(left: context.leftMembers, right: context.rightMembers, to: context.split.resized(to: x))
-        }
-        settings.onRegionMenuChange = { [weak self] in
-            guard let self else { return }
-            self.regionMenu.configure(enabled: self.settings.regionMenuEnabled)
-        }
-        regionMenu.configure(enabled: settings.regionMenuEnabled)
-        for palette in [regionPalette, regionDock] {
-            palette.info = { [weak self] display in
-                guard let self, !Self.keyboardGrabberInFront, let context = self.splitContext(display: display) else { return nil }
-                return RegionPalette.Info(left: context.leftMembers.count, right: context.rightMembers.count,
-                                          leftFrame: context.split.left, rightFrame: context.split.right, evenX: context.split.evenDivider)
-            }
-            palette.isHidden = { [weak self] in (self?.isOpen ?? false) || Self.keyboardGrabberInFront }
-            palette.onSwap = { [weak self] display in self?.splitHandles.onSwap?(display) }
-            palette.onCycle = { [weak self] display, side in self?.splitHandles.onCycle?(display, side) }
-            palette.onEven = { [weak self] display in self?.splitHandles.onEven?(display) }
-        }
-        settings.onRegionPaletteChange = { [weak self] in self?.configureRegionPalettes() }
-        configureRegionPalettes()
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-            MainActor.assumeIsolated { self?.lastOtherApp = app }
-        }
-        settings.onSplitHandleChange = { [weak self] in self?.configureSplitHandles() }
-        configureSplitHandles()
         settings.onShortcutChange = { [weak self] shortcut in
             guard let self else { return false }
             // Kısayol kapalıyken yalnızca kaydedilir; açılınca alınır.
@@ -370,27 +305,11 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onRemoteBridgeChange = { [weak self] enabled in
             guard let self else { return }
-            self.updateBridgeListener()
+            if enabled { self.remoteBridge.start(token: self.settings.remoteToken, blocked: self.settings.blockedRemotes) } else { self.remoteBridge.stop() }
         }
-        settings.onRemoteTokenChange = { [weak self] token in
-            self?.remoteBridge.updateToken(token)
-            self?.inputShare.disconnect()
-        }
-        settings.onBlockedRemotesChange = { [weak self] names in
-            self?.remoteBridge.updateBlocked(names)
-            names.forEach { self?.inputShare.disconnect(named: $0) }
-        }
-        let share = inputShare
-        let bridgeQueue = remoteBridge.queueForShare
-        remoteBridge.onShareConnection = { connection, line, buffer, token, blocked in
-            share.accept(connection, line: line, buffer: buffer, token: token, blocked: blocked, queue: bridgeQueue)
-        }
-        inputShare.onStateChange = { [weak self] state in self?.settings.inputShareState = state }
-        inputShare.onRemoteChange = { [weak self] remote in self?.remoteKeyboard.forced = remote }
-        inputShare.sides = { [weak self] in self?.settings.inputShareSideMap ?? [:] }
-        inputShare.assignSide = { [weak self] name in self?.settings.assignInputShareSide(name) }
-        settings.onInputShareChange = { [weak self] in self?.configureInputShare() }
-        configureInputShare()
+        settings.onRemoteTokenChange = { [weak self] token in self?.remoteBridge.updateToken(token) }
+        settings.onBlockedRemotesChange = { [weak self] names in self?.remoteBridge.updateBlocked(names) }
+        if settings.remoteBridgeEnabled { remoteBridge.start(token: settings.remoteToken, blocked: settings.blockedRemotes) }
         registerLayoutHotKeys()
         Permissions.requestAccessibilityIfNeeded()
         refreshWallpaper()
@@ -628,7 +547,6 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             if failures > 0 {
                 Toast.show(tx("\(failures) pencere taşınamadı.", "\(failures) window(s) couldn't be moved."))
             }
-            self.splitHandles.refreshSoon()
         }
     }
 
@@ -654,31 +572,13 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         } catch {
             Toast.show((error as? WindowActionError)?.description ?? String(describing: error))
         }
-        splitHandles.refreshSoon()
-    }
-
-    private func configureRegionPalettes() {
-        regionPalette.configure(enabled: settings.regionPaletteEnabled, hover: settings.regionPaletteHover)
-        regionDock.configure(enabled: settings.regionDockEnabled, hover: settings.regionPaletteHover)
-        if settings.regionDockEnabled { dockWatcher.start() } else if !settings.dockPreviewsEnabled, !settings.berthDockEnabled { dockWatcher.stop() }
-    }
-
-    /// Dock'taki Berth simgesine tıklandı: bölge menüsü açıksa yer değiştir, odağı geri ver.
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard settings.regionDockEnabled, !isOpen else { return true }
-        regionDock.performDockClick()
-        let previous = lastOtherApp
-        DispatchQueue.main.async {
-            if NSApp.isActive, let previous, !previous.isTerminated { previous.activate() }
-        }
-        return false
     }
 
     /// Berth'in ekran Dock'ları, macOS Dock'unun gizlenmesi ve sahnenin ekran ayrımı.
     private func configureBerthDock() {
         SceneSource.currentDisplayOnly = settings.sceneCurrentDisplayOnly
         let on = settings.berthDockEnabled
-        if on { dockWatcher.start() }
+        if on { dockWatcher.start() } else if !settings.dockPreviewsEnabled { dockWatcher.stop() }
         if on, settings.berthDockHidesSystem { SystemDockHider.hide() } else { SystemDockHider.restore() }
         fullScreenDock.edgeFor = on ? { [weak self] screen in self?.screenDocks.edge(for: screen) } : nil
         fullScreenDock.entriesFor = on ? { [weak self] screen in self?.screenDocks.entries(for: screen) ?? [] } : nil
@@ -738,91 +638,6 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
                 return
             }
             self?.bringNewWindow(of: entry, to: area, excluding: existing, attempts: attempts - 1)
-        }
-    }
-
-    private func configureInputShare() {
-        inputShare.configure(enabled: settings.inputShareEnabled, clipboard: settings.inputShareClipboard)
-        updateBridgeListener()
-    }
-
-    /// Köprü dinleyicisi hareket köprüsü ya da klavye-fare paylaşımı açıksa çalışır.
-    private func updateBridgeListener() {
-        if settings.remoteBridgeEnabled || settings.inputShareEnabled {
-            remoteBridge.start(token: settings.remoteToken, blocked: settings.blockedRemotes)
-        } else {
-            remoteBridge.stop()
-        }
-    }
-
-    private func configureSplitHandles() {
-        splitHandles.configure(enabled: settings.splitHandleEnabled, position: settings.splitHandlePosition,
-                               lineVisible: settings.splitHandleLineVisible)
-    }
-
-    private struct SplitContext {
-        let split: SplitLayout
-        let windows: [ScreenWindow]
-        let left: ScreenWindow
-        let right: ScreenWindow
-        let leftMembers: [ScreenWindow]
-        let rightMembers: [ScreenWindow]
-    }
-
-    /// Bir ekrandaki yan yana bölgeler; yoksa nil.
-    private func splitContext(display: CGDirectDisplayID, windows all: [ScreenWindow]? = nil) -> SplitContext? {
-        guard let screen = NSScreen.screens.first(where: { $0.displayID == display }) else { return nil }
-        let area = Self.cgVisibleFrame(screen)
-        let windows = (all ?? Self.screenWindows()).filter { area.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
-        guard let split = SplitLayout.detect(frames: windows.map(\.frame), workArea: area),
-              let leftIndex = split.leftMembers.first, let rightIndex = split.rightMembers.first
-        else { return nil }
-        return SplitContext(split: split, windows: windows, left: windows[leftIndex], right: windows[rightIndex],
-                            leftMembers: split.leftMembers.map { windows[$0] }, rightMembers: split.rightMembers.map { windows[$0] })
-    }
-
-    /// Menü çubuğu bölge kontrolü için bir ekranın durumu.
-    private func regionSnapshot(display: CGDirectDisplayID) -> RegionMenu.Snapshot? {
-        guard !Self.keyboardGrabberInFront, let context = splitContext(display: display) else { return nil }
-        func items(_ windows: [ScreenWindow]) -> [RegionMenu.Item] {
-            windows.map { RegionMenu.Item(id: $0.id, pid: $0.pid, app: NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? "?", title: $0.title) }
-        }
-        let total = context.split.right.maxX - context.split.left.minX
-        let ratio = total > 0 ? Double((context.split.dividerX - context.split.left.minX) / total) : 0.5
-        return RegionMenu.Snapshot(display: display, left: items(context.leftMembers), right: items(context.rightMembers), ratio: ratio)
-    }
-
-    /// Bölme tutamaçları için her ekranın durumu. Sahne açıkken ve uzak masaüstü öndeyken yok.
-    private func splitStates() -> [SplitHandles.State] {
-        guard !isOpen, !Self.keyboardGrabberInFront else { return [] }
-        let all = Self.screenWindows()
-        return NSScreen.screens.compactMap { screen in
-            guard let context = splitContext(display: screen.displayID, windows: all) else { return nil }
-            func names(_ windows: [ScreenWindow]) -> String {
-                var seen: [String] = []
-                for window in windows {
-                    let name = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "?"
-                    if !seen.contains(name) { seen.append(name) }
-                }
-                return seen.joined(separator: ", ")
-            }
-            return SplitHandles.State(displayID: screen.displayID, dividerX: context.split.dividerX,
-                                      span: context.split.verticalSpan,
-                                      leftCount: context.leftMembers.count, rightCount: context.rightMembers.count,
-                                      leftNames: names(context.leftMembers), rightNames: names(context.rightMembers))
-        }
-    }
-
-    /// Bölme çizgisi taşındı: iki bölgedeki tüm pencereler yeni karelere yerleşir.
-    func resizeRegions(left: [ScreenWindow], right: [ScreenWindow], to frames: (left: CGRect, right: CGRect)) {
-        let elements = Self.elements(for: left + right)
-        Task { @MainActor in
-            for window in left { if let element = elements[window.id] { try? await WindowActivator.place(element, to: frames.left) } }
-            for window in right { if let element = elements[window.id] { try? await WindowActivator.place(element, to: frames.right) } }
-            self.splitHandles.refreshSoon()
-            self.regionMenu.refreshSoon()
-            self.regionPalette.refreshSoon()
-            self.regionDock.refreshSoon()
         }
     }
 
@@ -1249,7 +1064,6 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private var keyboardReclaims = 0
     private var memoryRelease: DispatchWorkItem?
     let remoteBridge = RemoteBridge()
-    let inputShare = InputShare()
 
     private func configureEdgeGuard() {
         edgeGuard.configure(dock: !settings.fullScreenDockInWindowsApp, menuBar: !settings.fullScreenMenuBarInWindowsApp)
