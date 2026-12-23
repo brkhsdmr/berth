@@ -189,6 +189,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         screenDocks.appsWithWindows = { screen in
             Set(SceneSource.snapshot(for: screen, pinned: []).apps.filter { !$0.value.windows.isEmpty }.keys)
         }
+        screenDocks.onFocus = { pid, id in _ = WindowActivator.focusOnly(pid: pid, windowID: id) }
         screenDocks.onTrim = { pid, id, target in
             guard let element = WindowActivator.windowElements(pid: pid)[id] else { return }
             Task { @MainActor in try? await WindowActivator.place(element, to: target) }

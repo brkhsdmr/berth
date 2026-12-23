@@ -34,6 +34,15 @@ final class ScreenDocks {
     /// Pencereyi verilen kareye yerleştirir (CG koordinatları).
     var onTrim: ((pid_t, CGWindowID, CGRect) -> Void)?
     private var trimmed: [CGWindowID: CGRect] = [:]
+    /// Yalnızca verilen pencereyi öne alır (`WindowActivator.focusOnly`).
+    var onFocus: ((pid_t, CGWindowID) -> Void)?
+    private struct Ordered: Equatable {
+        let id: CGWindowID
+        let pid: pid_t
+        let display: CGDirectDisplayID
+    }
+    /// Ekrandaki pencereler, önden arkaya (son bakışta).
+    private var lastOrder: [Ordered] = []
 
     private var enabled = false
     private var configs: [String: ScreenConfig] = [:]
@@ -99,10 +108,11 @@ final class ScreenDocks {
     private func start() {
         guard timer == nil else { return }
         // Pencere bir ekrandan öbürüne taşınınca ya da açılıp kapanınca: ucuz bir imza değişirse yenilenir.
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refresh(force: false)
                 self?.trim()
+                self?.keepOtherDisplaysOrder()
             }
         }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -128,6 +138,45 @@ final class ScreenDocks {
         bars = [:]
         Self.reserved = [:]
         trimmed = [:]
+    }
+
+    /// Bir pencere küçültülünce ya da kapanınca macOS odağı aynı uygulamanın kalan penceresine verir
+    /// ve onu, başka ekranda olsa da, öne getirir. Öbür ekranın önündeki pencere bu yüzden değiştiyse
+    /// eski öndeki pencere geri öne alınır; ardından odak, pencerenin kaybolduğu ekranda kalan en
+    /// öndeki pencereye verilir.
+    private func keepOtherDisplaysOrder() {
+        guard enabled else { return }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let screens = NSScreen.screens.map { ($0.displayID, CGDisplayBounds($0.displayID)) }
+        var order: [Ordered] = []
+        for info in list where (info[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), frame.width > 120, frame.height > 120,
+                  let display = screens.first(where: { $0.1.contains(CGPoint(x: frame.midX, y: frame.midY)) })?.0
+            else { continue }
+            order.append(Ordered(id: id, pid: pid, display: display))
+        }
+        let previous = lastOrder
+        lastOrder = order
+        guard screens.count > 1, !previous.isEmpty, NSEvent.pressedMouseButtons == 0 else { return }
+        let current = Set(order.map(\.id))
+        for gone in previous where !current.contains(gone.id) {
+            for (display, _) in screens where display != gone.display {
+                guard let before = previous.first(where: { $0.display == display }),
+                      let now = order.first(where: { $0.display == display }),
+                      now.pid == gone.pid, before.pid != gone.pid, before.id != now.id, current.contains(before.id)
+                else { continue }
+                onFocus?(before.pid, before.id)
+                if let stay = order.first(where: { $0.display == gone.display }) {
+                    let (pid, id) = (stay.pid, stay.id)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.onFocus?(pid, id) }
+                }
+                lastOrder = [] // Sıra değişti; bir sonraki bakış yeniden başlasın.
+                return
+            }
+        }
     }
 
     /// Dock'un kenarına dayanan pencereleri Dock'un üstünde bitirir. Yalnızca kenara tam oturan
