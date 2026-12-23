@@ -901,7 +901,7 @@ private struct DockTab: View {
                     Toggle(tx("macOS'un Dock'unu gizle", "Hide the macOS Dock"), isOn: $settings.berthDockHidesSystem)
                     ForEach(NSScreen.screens, id: \.displayID) { screen in
                         let key = ScreenDocks.key(for: screen)
-                        LabeledContent(screen.localizedName) {
+                        LabeledContent(CGDisplayIsBuiltin(screen.displayID) != 0 ? tx("Dahili ekran", "Built-in display") : screen.localizedName) {
                             HStack(spacing: 10) {
                                 Picker("", selection: settings.berthDockEdge(key)) {
                                     Text(tx("Altta", "Bottom")).tag("bottom")
@@ -919,8 +919,8 @@ private struct DockTab: View {
             } header: {
                 Text(tx("Berth Dock'u", "Berth's Dock"))
             } footer: {
-                Text(tx("Her ekran kendi Dock'unu alır: Dock'a sabitlediğiniz uygulamalar ana ekranda hep durur, öbür ekranlarda yalnızca o ekranda penceresi olan uygulamalar görünür; nokta o ekranda pencere olduğunu gösterir. Tıklayınca pencere yoksa uygulama açılır, bir pencere varsa öne gelir, birden çoksa önizleme açılır. Tam ekranda kenara gelince açılır. macOS'un Dock'u gizlenirken Dock bir kez yeniden başlar; Berth kapanınca geri gelir. Berth beklenmedik kapanırsa da Dock birkaç saniyede döner. Simgeler ilk açılışta macOS'un Dock'undan alınır; sürükleyerek sıralayın, Dock'un dışına bırakarak ya da sağ tıkla çıkarın.",
-                        "Each display gets its own Dock: apps you keep in the Dock always appear on the main display, while other displays list only apps that have a window there; the dot means there's a window on that display. Clicking opens the app if it has no window there, brings the window forward if there's one, or opens the previews if there are several. In full screen it opens at the edge. Hiding the macOS Dock restarts it once; it comes back when Berth quits. If Berth quits unexpectedly, the Dock is back within seconds. Icons are taken from the macOS Dock the first time; drag to reorder, and drop one outside the Dock or right-click to remove it."))
+                Text(tx("Her ekran kendi Dock'unu alır: Dock'a sabitlediğiniz uygulamalar ana ekranda hep durur, öbür ekranlarda yalnızca o ekranda penceresi olan uygulamalar görünür; nokta o ekranda pencere olduğunu gösterir. Üzerine gelince o ekrandaki pencereler önizlenir; tıklayınca en öndeki pencere öne gelir, pencere yoksa orada yeni pencere açılır. Tam ekranda kenara gelince açılır. macOS'un Dock'u gizlenirken Dock bir kez yeniden başlar; Berth kapanınca geri gelir. Berth beklenmedik kapanırsa da Dock birkaç saniyede döner. Simgeler ilk açılışta macOS'un Dock'undan alınır; sürükleyerek sıralayın, Dock'un dışına bırakarak ya da sağ tıkla çıkarın.",
+                        "Each display gets its own Dock: apps you keep in the Dock always appear on the main display, while other displays list only apps that have a window there; the dot means there's a window on that display. Hovering previews that display's windows; clicking brings the front one forward, or opens a new window there if there's none. In full screen it opens at the edge. Hiding the macOS Dock restarts it once; it comes back when Berth quits. If Berth quits unexpectedly, the Dock is back within seconds. Icons are taken from the macOS Dock the first time; drag to reorder, and drop one outside the Dock or right-click to remove it."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section {
