@@ -64,6 +64,8 @@ macOS has one Dock, it moves between displays, and it can't sit on an edge that 
 - **Windows stop above it.** Zoomed and snapped windows are shortened so nothing hides behind the Dock.
 - **The rest of what you expect:** hover previews, notification badges, a right-click menu with the app's windows, drag to reorder, and drop an icon outside to remove it.
 
+![Berth's Dock on two displays: pinned and open apps on the main one, only the apps with windows on the second, each previewing its own Chrome windows (window contents replaced with placeholders)](docs/images/berth-dock.png)
+
 The macOS Dock is hidden while this is on and comes back when you quit Berth, or within seconds if Berth ever crashes. Turn it on in Settings > Dock & displays.
 
 <details>

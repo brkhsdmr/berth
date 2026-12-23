@@ -64,6 +64,8 @@ macOS'ta tek bir Dock var; ekranlar arasında dolaşıyor ve başka bir ekrana k
 - **Pencereler üstünde biter.** Büyütülen ve yaslanan pencereler kısaltılır, Dock'un arkasında bir şey kalmaz.
 - **Alıştığın öbür şeyler:** üzerine gelince önizleme, bildirim rozetleri, uygulamanın pencerelerini listeleyen sağ tık menüsü, sürükleyerek sıralama, simgeyi dışarı bırakarak çıkarma.
 
+![İki ekranda Berth Dock'u: ana ekranda sabit ve açık uygulamalar, ikincide yalnızca orada penceresi olanlar; her biri kendi ekranındaki Chrome pencerelerini önizliyor (pencere içerikleri yer tutucu)](docs/images/berth-dock.png)
+
 Açıkken macOS'un Dock'u gizlenir; Berth'ten çıkınca, Berth çökerse de birkaç saniye içinde geri gelir. Ayarlar > Dock ve ekranlar'dan açılır.
 
 <details>
