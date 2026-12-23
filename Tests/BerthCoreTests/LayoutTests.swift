@@ -1098,3 +1098,12 @@ final class DockRulesTests: XCTestCase {
         XCTAssertEqual(NewWindowItem.choose(from: [I(title: "New Workbook", key: "N", modifiers: 0)], bundleID: "com.microsoft.Excel"), 0)
     }
 }
+
+final class FullScreenWindowTests: XCTestCase {
+    func testUntitledFullScreenWindow() {
+        let display = CGSize(width: 1710, height: 1107)
+        XCTAssertTrue(WindowFilter.isUntitledFullScreen(size: CGSize(width: 1710, height: 1073), display: display, isOrderedIn: true))
+        XCTAssertFalse(WindowFilter.isUntitledFullScreen(size: CGSize(width: 1710, height: 149), display: display, isOrderedIn: true))
+        XCTAssertFalse(WindowFilter.isUntitledFullScreen(size: CGSize(width: 1710, height: 1073), display: display, isOrderedIn: false))
+    }
+}

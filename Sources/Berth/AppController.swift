@@ -134,7 +134,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         dockPreview.liveItemFrame = { [weak self] in self?.dockWatcher.liveItemFrame() }
         dockPreview.liveDockFrame = { [weak self] in self?.dockWatcher.liveDockFrame() }
-        dockPreview.onChoose = { [weak self] window in self?.activate(window) }
+        dockPreview.onChoose = { [weak self] window in self?.focusWindow(window) }
         dockPreview.onClose = { [weak self] window in
             guard let self else { return }
             Task { @MainActor in
@@ -630,6 +630,14 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         case .visible where WindowActivator.focusOnly(pid: window.pid, windowID: window.id):
             break
         case .otherSpace, .fullScreen:
+            // Yapay kaydırma imlecin olduğu ekrana uygulanır; pencere öbür ekrandaysa olağan yol.
+            let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
+            guard let cursor = CGEvent(source: nil)?.location,
+                  NSScreen.screens.contains(where: { let b = CGDisplayBounds($0.displayID); return b.contains(center) && b.contains(cursor) })
+            else {
+                activate(window)
+                return
+            }
             let slid = WindowActivator.slideAndFocus(pid: window.pid, windowID: window.id) { [weak self] in self?.activate(window) }
             if !slid { activate(window) }
         default:
@@ -929,7 +937,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     func sceneDidRequestDismiss() { close() }
 
     func scene(didChoose window: SceneWindow) {
-        activate(window)
+        focusWindow(window)
         // Başka masaüstüne gidiliyorsa önizleme eski yerine dönmemeli.
         close(animated: true, flyingBack: window.state == .visible ? window.id : nil)
     }

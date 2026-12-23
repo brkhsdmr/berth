@@ -281,7 +281,11 @@ enum SceneSource {
                 }
             }
 
-            guard verifiedMinimized || WindowFilter.isUserWindow(
+            let untitledFullScreen = title.isEmpty && canReadTitles && !isOnScreen
+                && windowSpaces.contains(where: fullScreenIDs.contains)
+                && WindowFilter.isUntitledFullScreen(size: frame.size, display: display(of: frame, in: screens)?.size ?? ownDisplay.size,
+                                                     isOrderedIn: SkyLight.isOrderedIn(number) == true)
+            guard verifiedMinimized || untitledFullScreen || WindowFilter.isUserWindow(
                 title: title,
                 isOnScreen: isOnScreen,
                 hasSpace: hasSpace,
@@ -362,7 +366,11 @@ enum SceneSource {
         var apps: [String: SceneApp] = [:]
         for app in running {
             let id = app.bundleIdentifier ?? "pid:\(app.processIdentifier)"
-            let windows = (windowsByApp[id] ?? []).sorted { $0.id < $1.id }
+            // Aynı tam ekran alanında başlıklı penceresi olan uygulamanın başlıksızı yardımcı penceredir.
+            let titled = Set((windowsByApp[id] ?? []).filter { !$0.title.isEmpty }.compactMap(\.spaceID))
+            let windows = (windowsByApp[id] ?? [])
+                .filter { !($0.title.isEmpty && $0.state == .fullScreen && $0.spaceID.map(titled.contains) == true) }
+                .sorted { $0.id < $1.id }
             apps[id] = SceneApp(
                 id: id,
                 name: cleanName(InstalledApps.name(bundleURL: app.bundleURL, fallback: app.localizedName ?? id)),

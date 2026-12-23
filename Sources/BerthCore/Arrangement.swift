@@ -111,6 +111,14 @@ public enum WindowFilter {
         return hasSpace && size.width >= 300 && size.height >= 200
     }
 
+    /// Tam ekran alanındaki başlıksız pencere uygulamanın tam ekran penceresi mi? Apple TV'nin penceresi
+    /// tam ekranda başlıksız ve başka alandayken ekran dışı (ölçüldü: 1710x1073, dizili); yalnızca
+    /// başlığa bakınca eleniyordu. Ekranın çoğunu kaplamalı: Chrome'un araç çubuğu şeridi (1710x149)
+    /// aynı alanda duruyor.
+    public static func isUntitledFullScreen(size: CGSize, display: CGSize, isOrderedIn: Bool) -> Bool {
+        isOrderedIn && size.width >= display.width * 0.8 && size.height >= display.height * 0.7
+    }
+
     /// Üst kenarı kendi ekranının üstünde kalan pencere, uygulamanın park ettiği gizli penceredir.
     /// macOS kullanıcının başlık çubuğunu menü çubuğunun üstüne taşımasına izin vermez.
     public static func isParked(_ frame: CGRect, screens: [CGRect]) -> Bool {
