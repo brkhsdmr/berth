@@ -479,8 +479,10 @@ final class DockPreviewController {
         if keepDockOpen?() == true { DockAutoHide.hold() }
         DockTrace.log("gosterildi \(app.name) \(app.windows.count) pencere panel=\(panel.frame) simge=\(item.frame) gorunur=\(panel.isVisible) aktifAlanda=\(panel.isOnActiveSpace)")
 
-        if shownAppID != app.id {
-            shownAppID = app.id
+        // Aynı uygulamanın başka ekrandaki pencerelerine geçilince de görüntüler alınır.
+        let shownKey = ([app.id] + app.windows.map { "\($0.id)" }).joined(separator: ",")
+        if shownAppID != shownKey {
+            shownAppID = shownKey
             thumbnails.refresh(windowIDs: app.windows.map(\.id), keepingOthers: true)
         }
         startLeaveTimer()
@@ -648,7 +650,10 @@ final class DockPreviewView: NSView {
         let windows = Array(app.windows.prefix(capacity))
         let rows = (windows.count + columns - 1) / columns
 
-        let width = CGFloat(columns) * Self.cardWidth + CGFloat(columns - 1) * Self.gap + 2 * Self.padding
+        let cardsWidth = CGFloat(columns) * Self.cardWidth + CGFloat(columns - 1) * Self.gap + 2 * Self.padding
+        // Tek kartta başlığa düğmelerin yanında "Google Chrome" kadar ad sığsın; kart ortalanır.
+        let width = max(cardsWidth, 228)
+        let inset = (width - cardsWidth) / 2
         let height = Self.header + CGFloat(rows) * cellHeight + CGFloat(rows - 1) * Self.gap + Self.padding
 
         CATransaction.begin()
@@ -658,7 +663,7 @@ final class DockPreviewView: NSView {
             let column = index % columns
             let row = index / columns
             let frame = CGRect(
-                x: Self.padding + CGFloat(column) * (Self.cardWidth + Self.gap),
+                x: inset + Self.padding + CGFloat(column) * (Self.cardWidth + Self.gap),
                 y: Self.header + CGFloat(row) * (cellHeight + Self.gap),
                 width: Self.cardWidth,
                 height: cellHeight

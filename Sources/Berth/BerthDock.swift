@@ -109,6 +109,13 @@ final class ScreenDocks {
                                  icon: NSWorkspace.shared.icon(forFile: url.path), isRunning: false, separatorBefore: false)
     }
 
+    #if DEBUG
+    /// Ekran görüntüsü için: ana ekranın (ya da `builtIn` ise dahili ekranın) Dock'undaki simge.
+    func item(bundleID: String, builtIn: Bool) -> DockWatcher.Item? {
+        bars.first { builtIn ? CGDisplayIsBuiltin($0.key) != 0 : $0.key == CGMainDisplayID() }?.value.view.item(bundleID: bundleID)
+    }
+    #endif
+
     func refreshSoon() {
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refresh(force: true) } }

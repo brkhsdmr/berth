@@ -344,7 +344,9 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if id.isEmpty { self.dockPreview.holdOpen = false; self.dockPreview.hide(); return }
-                guard let item = self.dockWatcher.item(bundleID: id) else { DockTrace.log("dock testi: \(id) yok"); return }
+                // Berth Dock'u açıkken onun simgesi; "@dahili" eki dahili ekranınki.
+                let bare = id.replacingOccurrences(of: "@dahili", with: "")
+                guard let item = self.screenDocks.item(bundleID: bare, builtIn: bare != id) ?? self.dockWatcher.item(bundleID: bare) else { DockTrace.log("dock testi: \(id) yok"); return }
                 self.dockPreview.holdOpen = true
                 self.dockPreview.dockItemChanged(item)
             }

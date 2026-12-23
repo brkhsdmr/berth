@@ -383,6 +383,14 @@ final class DockStripView: NSView {
         onHover?(DockWatcher.Item(title: entry.title, bundleID: entry.bundleID, frame: frame, isFixedFrame: true))
     }
 
+    #if DEBUG
+    /// Ekran görüntüsü için: uygulamanın simgesi, imleç üstünde değilken.
+    func item(bundleID: String) -> DockWatcher.Item? {
+        guard let index = icons.firstIndex(where: { $0.entry.bundleID == bundleID }), let frame = screenFrame(of: index) else { return nil }
+        return DockWatcher.Item(title: icons[index].entry.title, bundleID: bundleID, frame: frame, isFixedFrame: true)
+    }
+    #endif
+
     /// Önizleme simgenin yanına oturur; kare CGWindowList uzayında verilir.
     private func screenFrame(of index: Int) -> CGRect? {
         guard let window else { return nil }
