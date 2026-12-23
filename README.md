@@ -71,9 +71,12 @@ The macOS Dock is hidden while this is on and comes back when you quit Berth, or
 
 | | |
 |---|---|
-| ![Opening: shortcut, trackpad gesture, hot corner](docs/images/settings-opening.png) | ![Pinned apps](docs/images/settings-pinned.png) |
+| ![Opening: shortcut, trackpad gesture, hot corner](docs/images/settings-opening.png) | ![Dock & displays: a Dock on every display](docs/images/settings-dock.png) |
+| ![Side-by-side windows](docs/images/settings-side-by-side.png) | ![Pinned apps](docs/images/settings-pinned.png) |
 | ![Workspace layouts](docs/images/settings-layouts.png) | ![Windows connection](docs/images/settings-windows.png) |
-| ![General](docs/images/settings-general.png) | ![Permissions](docs/images/settings-permissions.png) |
+| ![Trackpad gestures](docs/images/settings-trackpad.png) | ![Mouse & keyboard](docs/images/settings-mouse.png) |
+| ![Lid & sleep](docs/images/settings-sleep.png) | ![General](docs/images/settings-general.png) |
+| ![Permissions](docs/images/settings-permissions.png) |   |
 
 </details>
 

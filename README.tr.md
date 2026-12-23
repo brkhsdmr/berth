@@ -71,9 +71,12 @@ Açıkken macOS'un Dock'u gizlenir; Berth'ten çıkınca, Berth çökerse de bir
 
 | | |
 |---|---|
-| ![Açılış: kısayol, trackpad hareketi, sıcak köşe](docs/images/settings-opening.png) | ![Sabit uygulamalar](docs/images/settings-pinned.png) |
+| ![Açılış: kısayol, trackpad hareketi, sıcak köşe](docs/images/settings-opening.png) | ![Dock ve ekranlar: her ekranda bir Dock](docs/images/settings-dock.png) |
+| ![Yan yana pencereler](docs/images/settings-side-by-side.png) | ![Sabit uygulamalar](docs/images/settings-pinned.png) |
 | ![Çalışma düzenleri](docs/images/settings-layouts.png) | ![Windows bağlantısı](docs/images/settings-windows.png) |
-| ![Genel](docs/images/settings-general.png) | ![İzinler](docs/images/settings-permissions.png) |
+| ![Trackpad hareketleri](docs/images/settings-trackpad.png) | ![Fare ve klavye](docs/images/settings-mouse.png) |
+| ![Kapak ve uyku](docs/images/settings-sleep.png) | ![Genel](docs/images/settings-general.png) |
+| ![İzinler](docs/images/settings-permissions.png) |   |
 
 </details>
 
