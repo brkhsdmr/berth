@@ -87,7 +87,7 @@ constexpr const wchar_t* kRunValue = L"Berth";
 enum Control {
     IdShortcutOn = 100, IdShortcut, IdCornerDelay, IdTouchOpen, IdTaskbar, IdOtherAppsScroll, IdLaunch, IdLanguage, IdTouchGestures,
     IdPins, IdPinUp, IdPinDown, IdPinSmall, IdPinMedium, IdPinLarge, IdPinRemove, IdPinAdd,
-    IdRemoteHost, IdRemoteToken, IdRemoteApply,
+    IdRemoteHost, IdRemoteToken, IdRemoteApply, IdShareInput,
     IdLayouts, IdLayoutRestore, IdLayoutRemove, IdLayoutName, IdLayoutRename, IdLayoutSave, IdLayoutKey, IdLayoutKeyClear,
 };
 const wchar_t* kSizeNames[][2] = {{L"K\u00FC\u00E7\u00FCk", L"Small"}, {L"Orta", L"Medium"}, {L"B\u00FCy\u00FCk", L"Large"}};
@@ -121,6 +121,7 @@ Settings Settings::load() {
         if (key == L"remoteHost") s.remoteHost = text;
         else if (key == L"remoteToken") s.remoteToken = text;
         else if (key == L"remoteEnabled") s.remoteEnabled = value != 0;
+        else if (key == L"shareInput") s.shareInput = value != 0;
         if (key == L"shortcutEnabled") s.shortcutEnabled = value != 0;
         else if (key == L"shortcutMods") s.shortcutMods = UINT(value);
         else if (key == L"shortcutKey" && value > 0) s.shortcutKey = UINT(value);
@@ -147,6 +148,7 @@ void Settings::save() const {
         << L"remoteHost=" << remoteHost << L"\n"
         << L"remoteToken=" << remoteToken << L"\n"
         << L"remoteEnabled=" << (remoteEnabled ? 1 : 0) << L"\n"
+        << L"shareInput=" << (shareInput ? 1 : 0) << L"\n"
         << L"language=" << language << L"\n";
 }
 
@@ -589,7 +591,7 @@ void SettingsWindow::buildPage() {
     buttons_.clear();
     fields_.clear();
     recording_ = 0;
-    statusCard_ = shortcutCard_ = -1;
+    statusCard_ = shortcutCard_ = shareCard_ = -1;
     cornerScreen_ = pinStrip_ = listFrame_ = RECT{};
     for (auto& d : cornerDots_) d = RECT{};
 
@@ -703,6 +705,13 @@ void SettingsWindow::buildPage() {
              tx(L"Mac'te Windows App ile bu bilgisayara bağlıyken yukarı kaydırma buradaki sahneyi açar. Bağlantıyı bu bilgisayar kurar; güvenlik duvarı ayarı gerekmez.",
                 L"While a Mac is connected to this PC with Windows App, swiping up there opens the scene here. This PC makes the connection, so no firewall rule is needed."),
              cw - 170);
+        shareCard_ = card(432, 96, 0xE765, tx(L"Mac'in klavyesini ve faresini kullan", L"Use the Mac's keyboard and mouse"),
+                          shareStatus_.empty()
+                              ? tx(L"Mac'te imleci bu bilgisayarın yanındaki kenara itince klavye ve fare buraya geçer; pano iki yönde eşitlenir. Mac'te de açın.",
+                                   L"Push the pointer against the Mac's edge next to this PC and its keyboard and mouse move here; the clipboard syncs both ways. Turn it on on the Mac too.")
+                              : shareStatus_,
+                          140);
+        addButton(IdShareInput, L"", ButtonKind::Toggle, right - 104, 432 + 34, 104, 28);
         break;
     }
     default: {
@@ -977,6 +986,19 @@ void SettingsWindow::click(POINT pt) {
 }
 
 void SettingsWindow::refreshStatus() {
+    if (callbacks_.shareStatus) {
+        std::wstring share = settings_.shareInput ? callbacks_.shareStatus() : std::wstring();
+        if (share != shareStatus_) {
+            shareStatus_ = share;
+            if (shareCard_ >= 0) {
+                cards_[shareCard_].desc = shareStatus_.empty()
+                    ? tx(L"Mac'te imleci bu bilgisayarın yanındaki kenara itince klavye ve fare buraya geçer; pano iki yönde eşitlenir. Mac'te de açın.",
+                         L"Push the pointer against the Mac's edge next to this PC and its keyboard and mouse move here; the clipboard syncs both ways. Turn it on on the Mac too.")
+                    : shareStatus_;
+                InvalidateRect(hwnd_, &cards_[shareCard_].r, FALSE);
+            }
+        }
+    }
     if (!callbacks_.remoteStatus) return;
     std::wstring now = callbacks_.remoteStatus();
     if (now == remoteStatus_) return;
@@ -1075,8 +1097,9 @@ void SettingsWindow::sync() {
     setToggled(toggles_, IdTaskbar, settings_.taskbarPreview);
     setToggled(toggles_, IdOtherAppsScroll, settings_.otherAppsScroll);
     setToggled(toggles_, IdTouchGestures, settings_.touchpadGestures);
+    setToggled(toggles_, IdShareInput, settings_.shareInput);
     if (page_ == 4) setToggled(toggles_, IdLaunch, launch::enabled());
-    for (int id : {IdShortcutOn, IdTaskbar, IdOtherAppsScroll, IdLaunch, IdTouchGestures})
+    for (int id : {IdShortcutOn, IdTaskbar, IdOtherAppsScroll, IdLaunch, IdTouchGestures, IdShareInput})
         if (HWND c = GetDlgItem(hwnd_, id)) InvalidateRect(c, nullptr, FALSE);
 
     if (HWND recorder = GetDlgItem(hwnd_, IdShortcut)) {
@@ -1191,6 +1214,9 @@ void SettingsWindow::command(int id, int code) {
         break;
     case IdTouchGestures:
         settings_.touchpadGestures = !settings_.touchpadGestures;
+        break;
+    case IdShareInput:
+        settings_.shareInput = !settings_.shareInput;
         break;
     case IdLaunch: {
         bool on = !isToggled(toggles_, IdLaunch);

@@ -28,6 +28,10 @@ final class RemoteBridge: @unchecked Sendable {
     private var token = ""
     /// Bağlantısı kesilen bilgisayarlar (küçük harfle); kod doğru olsa da reddedilir.
     private var blocked: Set<String> = []
+    /// Klavye-fare paylaşımı bağlantısı (`SHARE1` ile başlayan): bağlantı, ilk satır, kalan veri,
+    /// kod ve engelli adlar. Köprünün kuyruğunda çağrılır; bağlantı artık onundur.
+    var onShareConnection: ((NWConnection, String, Data, String, Set<String>) -> Void)?
+    var queueForShare: DispatchQueue { queue }
     /// Bağlı bilgisayarların adları değişti (ana iş parçacığında çağrılır).
     var onClientsChange: (@MainActor ([String]) -> Void)?
 
@@ -158,6 +162,13 @@ final class RemoteBridge: @unchecked Sendable {
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let line = String(decoding: buffer[..<newline], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 buffer.removeSubrange(...newline)
+                let id = ObjectIdentifier(connection)
+                if line.hasPrefix("SHARE1 "), self.pending[id] != nil, let handler = self.onShareConnection {
+                    self.pending[id] = nil
+                    connection.stateUpdateHandler = nil
+                    handler(connection, line, buffer, self.token, self.blocked)
+                    return
+                }
                 self.handle(line, from: connection)
             }
             if complete || error != nil || buffer.count > 4096 {

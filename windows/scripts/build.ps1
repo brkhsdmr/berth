@@ -14,7 +14,7 @@ $assets = Join-Path $out 'assets'
 New-Item -ItemType Directory -Force -Path $out, $assets | Out-Null
 $opt = if ($Config -eq 'Release') { '/O2 /GL /MT' } else { '/Od /Zi /MTd /DDEBUG' }
 $link = if ($Config -eq 'Release') { '/LTCG /OPT:REF /OPT:ICF' } else { '/DEBUG' }
-$src = "src\core\layout.cpp src\app\vdesktop.cpp src\app\source.cpp src\app\taskbar.cpp src\app\settings.cpp src\app\icon.cpp src\app\gpu.cpp src\app\layouts.cpp src\app\remote.cpp src\app\touchpad.cpp src\app\text.cpp src\app\main.cpp"
+$src = "src\core\layout.cpp src\core\x25519.cpp src\app\share.cpp src\app\vdesktop.cpp src\app\source.cpp src\app\taskbar.cpp src\app\settings.cpp src\app\icon.cpp src\app\gpu.cpp src\app\layouts.cpp src\app\remote.cpp src\app\touchpad.cpp src\app\text.cpp src\app\main.cpp"
 $exe = Join-Path $out 'Berth.exe'
 Push-Location $root
 try {
@@ -57,7 +57,7 @@ END
     "simge yazilamadi"
   }
 
-  cmd /c "$vc >nul && cl /nologo /EHsc /std:c++20 /utf-8 /W3 $opt tests\core_tests.cpp src\core\layout.cpp /Fo$out\ /Fe$out\core_tests.exe 2>&1" | Out-Null
+  cmd /c "$vc >nul && cl /nologo /EHsc /std:c++20 /utf-8 /W3 $opt tests\core_tests.cpp src\core\layout.cpp src\core\x25519.cpp /Fo$out\ /Fe$out\core_tests.exe 2>&1" | Out-Null
   & "$out\core_tests.exe"
 } finally { Pop-Location }
 if (Test-Path $exe) { "boyut=$([math]::Round((Get-Item $exe).Length/1KB)) KB" }

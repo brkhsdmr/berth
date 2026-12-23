@@ -1099,3 +1099,70 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertEqual(split.evenDivider, 960)
     }
 }
+
+final class InputShareTests: XCTestCase {
+    func testMessagesRoundTrip() {
+        let messages: [ShareMessage] = [
+            .enter(edge: .left, position: 0.25), .enter(edge: nil, position: 0.5), .leave, .move(dx: -12, dy: 300), .button(.right, down: true),
+            .wheel(dy: -240, dx: 7), .key(scan: 0x4B, extended: true, down: false), .accepted, .blocked,
+            .clipboard("Merhaba ğüşİ 🙂"), .ping, .hello(name: "SAG-PC"), .exit(edge: .bottom, position: 0.9),
+        ]
+        for message in messages { XCTAssertEqual(ShareMessage(decoding: message.encoded()), message) }
+        XCTAssertNil(ShareMessage(decoding: Data([0x4D, 1])))
+        XCTAssertNil(ShareMessage(decoding: Data()))
+    }
+
+    func testKeyBytesAreLittleEndian() {
+        XCTAssertEqual([UInt8](ShareMessage.key(scan: 0x1D, extended: true, down: true).encoded()), [0x4B, 0x1D, 0x00, 0x01])
+        XCTAssertEqual([UInt8](ShareMessage.move(dx: 1, dy: -1).encoded()), [0x4D, 1, 0, 0xFF, 0xFF])
+    }
+
+    func testKeyMap() {
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 0, iso: false), .init(0x1E))            // A
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 59, iso: false), .init(0x1D))           // ⌃ → Ctrl
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 55, iso: false), .init(0x5B, extended: true)) // ⌘ → Win
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 61, iso: false), .init(0x38, extended: true)) // sağ ⌥ → AltGr
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 123, iso: false), .init(0x4B, extended: true))
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 50, iso: true), .init(0x56))
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 10, iso: true), .init(0x29))
+        XCTAssertEqual(ShareKeyMap.scan(forKeyCode: 50, iso: false), .init(0x29))
+        XCTAssertNil(ShareKeyMap.scan(forKeyCode: 63, iso: false))                          // fn
+    }
+
+    func testEdgePressureNeedsAPush() {
+        var edge = EdgePressure(threshold: 60, window: 0.35)
+        XCTAssertFalse(edge.feed(atEdge: true, outward: 30, time: 0))
+        XCTAssertFalse(edge.feed(atEdge: false, outward: 30, time: 0.05)) // kenardan ayrıldı: sıfır
+        XCTAssertFalse(edge.feed(atEdge: true, outward: 30, time: 0.1))
+        XCTAssertTrue(edge.feed(atEdge: true, outward: 35, time: 0.2))
+        XCTAssertFalse(edge.feed(atEdge: true, outward: 40, time: 1.0))
+        XCTAssertFalse(edge.feed(atEdge: true, outward: 30, time: 1.5))   // pencere doldu, yeniden başladı
+    }
+
+    func testRouting() {
+        let sides: [String: ShareEdge] = ["SOL-PC": .left, "SAG-PC": .right]
+        XCTAssertEqual(ShareRoute.route(from: "SOL-PC", edge: .bottom, sides: sides), .mac(entering: .top))
+        XCTAssertEqual(ShareRoute.route(from: "SOL-PC", edge: .right, sides: sides), .computer("SAG-PC", entering: .left))
+        XCTAssertEqual(ShareRoute.route(from: "SAG-PC", edge: .left, sides: sides), .computer("SOL-PC", entering: .right))
+        XCTAssertEqual(ShareRoute.route(from: "SOL-PC", edge: .left, sides: sides), .mac(entering: .right))
+        XCTAssertEqual(ShareRoute.route(from: "SAG-PC", edge: .right, sides: sides), .mac(entering: .left))
+        XCTAssertNil(ShareRoute.route(from: "SAG-PC", edge: .top, sides: sides))
+        XCTAssertNil(ShareRoute.route(from: "SAG-PC", edge: .left, sides: ["SAG-PC": .right]))
+    }
+
+    func testHotKeySlots() {
+        XCTAssertEqual(ShareHotKeys.slot(keyCode: 18, control: true, option: true, command: false, shift: false), 1)
+        XCTAssertEqual(ShareHotKeys.slot(keyCode: 20, control: true, option: false, command: true, shift: false), 3)
+        XCTAssertNil(ShareHotKeys.slot(keyCode: 20, control: true, option: true, command: true, shift: false))
+        XCTAssertNil(ShareHotKeys.slot(keyCode: 20, control: false, option: true, command: false, shift: false))
+        XCTAssertNil(ShareHotKeys.slot(keyCode: 0, control: true, option: true, command: false, shift: false))
+    }
+
+    func testWheelKeepsFractions() {
+        var wheel = WheelAccumulator()
+        var total = 0
+        for _ in 0..<10 { total += Int(wheel.feed(pixelsY: 0.5, pixelsX: 0).dy) }
+        XCTAssertEqual(total, 15)
+        XCTAssertEqual(wheel.feed(pixelsY: 0, pixelsX: 10).dx, -30)
+    }
+}

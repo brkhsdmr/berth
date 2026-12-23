@@ -348,11 +348,27 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onRemoteBridgeChange = { [weak self] enabled in
             guard let self else { return }
-            if enabled { self.remoteBridge.start(token: self.settings.remoteToken, blocked: self.settings.blockedRemotes) } else { self.remoteBridge.stop() }
+            self.updateBridgeListener()
         }
-        settings.onRemoteTokenChange = { [weak self] token in self?.remoteBridge.updateToken(token) }
-        settings.onBlockedRemotesChange = { [weak self] names in self?.remoteBridge.updateBlocked(names) }
-        if settings.remoteBridgeEnabled { remoteBridge.start(token: settings.remoteToken, blocked: settings.blockedRemotes) }
+        settings.onRemoteTokenChange = { [weak self] token in
+            self?.remoteBridge.updateToken(token)
+            self?.inputShare.disconnect()
+        }
+        settings.onBlockedRemotesChange = { [weak self] names in
+            self?.remoteBridge.updateBlocked(names)
+            names.forEach { self?.inputShare.disconnect(named: $0) }
+        }
+        let share = inputShare
+        let bridgeQueue = remoteBridge.queueForShare
+        remoteBridge.onShareConnection = { connection, line, buffer, token, blocked in
+            share.accept(connection, line: line, buffer: buffer, token: token, blocked: blocked, queue: bridgeQueue)
+        }
+        inputShare.onStateChange = { [weak self] state in self?.settings.inputShareState = state }
+        inputShare.onRemoteChange = { [weak self] remote in self?.remoteKeyboard.forced = remote }
+        inputShare.sides = { [weak self] in self?.settings.inputShareSideMap ?? [:] }
+        inputShare.assignSide = { [weak self] name in self?.settings.assignInputShareSide(name) }
+        settings.onInputShareChange = { [weak self] in self?.configureInputShare() }
+        configureInputShare()
         registerLayoutHotKeys()
         Permissions.requestAccessibilityIfNeeded()
         refreshWallpaper()
@@ -634,6 +650,20 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             if NSApp.isActive, let previous, !previous.isTerminated { previous.activate() }
         }
         return false
+    }
+
+    private func configureInputShare() {
+        inputShare.configure(enabled: settings.inputShareEnabled, clipboard: settings.inputShareClipboard)
+        updateBridgeListener()
+    }
+
+    /// Köprü dinleyicisi hareket köprüsü ya da klavye-fare paylaşımı açıksa çalışır.
+    private func updateBridgeListener() {
+        if settings.remoteBridgeEnabled || settings.inputShareEnabled {
+            remoteBridge.start(token: settings.remoteToken, blocked: settings.blockedRemotes)
+        } else {
+            remoteBridge.stop()
+        }
     }
 
     private func configureSplitHandles() {
@@ -1113,6 +1143,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private var keyboardReclaims = 0
     private var memoryRelease: DispatchWorkItem?
     let remoteBridge = RemoteBridge()
+    let inputShare = InputShare()
 
     private func configureEdgeGuard() {
         edgeGuard.configure(dock: !settings.fullScreenDockInWindowsApp, menuBar: !settings.fullScreenMenuBarInWindowsApp)

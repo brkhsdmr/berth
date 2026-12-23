@@ -31,6 +31,7 @@
 #include "icon.h"
 #include "layouts.h"
 #include "remote.h"
+#include "share.h"
 #include "settings.h"
 #include "source.h"
 #include "taskbar.h"
@@ -182,6 +183,7 @@ public:
     void registerLayoutHotkeys();
     SavedLayout pendingLayout_;
     RemoteLink remote_;
+    InputShareLink share_;
     int pendingRetries_ = 0;
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     HWND controlWindow() const { return control_; }
@@ -386,6 +388,7 @@ bool App::start(HINSTANCE instance) {
     showTray(true);
     registerLayoutHotkeys();
     remote_.configure(settings_.remoteEnabled ? settings_.remoteHost : std::wstring(), settings_.remoteToken, control_, kToggleMessage);
+    share_.configure(settings_.remoteEnabled && settings_.shareInput ? settings_.remoteHost : std::wstring(), settings_.remoteToken);
 
     preview_.init(instance, d2d_.Get(), dwrite_.Get(), wic_.Get(), &desktops_,
                   {[this](const SceneWindow& w) { activate(w); }, [this] { return isOpen_; }});
@@ -529,6 +532,7 @@ void App::showSettings() {
             cornerInside_ = HotCorner::None;
             settings_.save();
             remote_.configure(settings_.remoteEnabled ? settings_.remoteHost : std::wstring(), settings_.remoteToken, control_, kToggleMessage);
+            share_.configure(settings_.remoteEnabled && settings_.shareInput ? settings_.remoteHost : std::wstring(), settings_.remoteToken);
             if (settings_.touchpadGestures) touchpad_.start(control_);
             else touchpad_.stop();
             showTray(false); // İpucundaki kısayol yenilensin.
@@ -604,6 +608,7 @@ void App::showSettings() {
             return ok;
         },
         [this] { return remote_.status(); },
+        [this] { return share_.status(); },
     });
 }
 
@@ -2597,6 +2602,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         return writeIconAssets(folder) ? 0 : 1;
     }
+    // Klavye-fare paylaşımının şifreleme sınaması (geliştirme): 0 geçti, 1 kaldı.
+    if (args.find(L"--share-selftest") != std::wstring::npos) return InputShareLink::selfTest() ? 0 : 1;
     migrateFromWorkspaceNavigator();
     // Çalışan kopyaya iletilen komutlar: --toggle, --settings, --quit.
     const wchar_t* forward = args.find(L"--quit") != std::wstring::npos ? kQuitEvent

@@ -54,6 +54,9 @@ final class AppSettings: ObservableObject {
         static let shortcutEnabled = "shortcutEnabled"
         static let remoteBridge = "remoteBridgeEnabled"
         static let remoteToken = "remoteToken"
+        static let inputShare = "inputShareEnabled"
+        static let inputShareSides = "inputShareSides"
+        static let inputShareClipboard = "inputShareClipboard"
         static let remoteSessions = "remoteSessionNames"
         static let blockedRemotes = "remoteBlockedNames"
         static let sessionAliases = "remoteSessionAliases"
@@ -153,6 +156,38 @@ final class AppSettings: ObservableObject {
     @Published private(set) var remoteToken: String
     /// Şu an bağlı Windows bilgisayarları (kaydedilmez).
     @Published var connectedRemotes: [String] = []
+    /// Klavye ve fareyi ağdaki Windows ile paylaşma (`InputShare`).
+    @Published var inputShareEnabled: Bool {
+        didSet { UserDefaults.standard.set(inputShareEnabled, forKey: Key.inputShare); onInputShareChange?() }
+    }
+    /// Bilgisayar adı → monitördeki yeri ("left" / "right").
+    @Published var inputShareSides: [String: String] {
+        didSet { UserDefaults.standard.set(inputShareSides, forKey: Key.inputShareSides) }
+    }
+    var inputShareSideMap: [String: ShareEdge] {
+        inputShareSides.compactMapValues { $0 == "left" ? .left : $0 == "right" ? .right : nil }
+    }
+    /// Yeni bağlanan bilgisayara boş yeri verir (ilk sol, sonra sağ).
+    func assignInputShareSide(_ name: String) {
+        guard inputShareSides[name] == nil else { return }
+        let used = Set(inputShareSides.values)
+        inputShareSides[name] = used.contains("left") ? (used.contains("right") ? "right" : "right") : "left"
+    }
+    func inputShareSide(for name: String) -> Binding<String> {
+        Binding(get: { self.inputShareSides[name] ?? "left" }, set: { side in
+            var sides = self.inputShareSides
+            // Aynı yerdeki öbür bilgisayar karşı yana geçer.
+            for (other, value) in sides where other != name && value == side { sides[other] = side == "left" ? "right" : "left" }
+            sides[name] = side
+            self.inputShareSides = sides
+        })
+    }
+    @Published var inputShareClipboard: Bool {
+        didSet { UserDefaults.standard.set(inputShareClipboard, forKey: Key.inputShareClipboard); onInputShareChange?() }
+    }
+    /// Arayüzde gösterilen paylaşım durumu.
+    @Published var inputShareState: InputShare.State = .off
+    var onInputShareChange: (() -> Void)?
 
     /// Bilgisayar adı (küçük harf) → Windows App'teki oturum adı. Oturum başlığı bilgisayarın
     /// Windows adını taşımıyorsa hareketin hangi bilgisayara gideceği buradan bulunur.
@@ -412,6 +447,9 @@ final class AppSettings: ObservableObject {
         hotCornerDelay = defaults.object(forKey: Key.hotCornerDelay) as? Double ?? 0
         shortcutEnabled = defaults.object(forKey: Key.shortcutEnabled) as? Bool ?? true
         remoteBridgeEnabled = defaults.object(forKey: Key.remoteBridge) as? Bool ?? false
+        inputShareEnabled = defaults.object(forKey: Key.inputShare) as? Bool ?? false
+        inputShareSides = defaults.dictionary(forKey: Key.inputShareSides) as? [String: String] ?? [:]
+        inputShareClipboard = defaults.object(forKey: Key.inputShareClipboard) as? Bool ?? true
         let token = defaults.string(forKey: Key.remoteToken).flatMap { $0.isEmpty ? nil : $0 } ?? Self.makeToken()
         defaults.set(token, forKey: Key.remoteToken)
         remoteToken = token
@@ -946,6 +984,15 @@ private struct WindowsTab: View {
         return settings.remoteBridgeEnabled ? tx("Windows'taki uygulamanın bağlanması bekleniyor.", "Waiting for Berth on Windows to connect.") : tx("Windows'a hareket gönderilmiyor.", "Gestures aren't sent to Windows.")
     }
 
+    private var shareStatus: String {
+        switch settings.inputShareState {
+        case .off: return tx("Kapalı", "Off")
+        case .waiting: return tx("Windows'taki Berth'in bağlanması bekleniyor", "Waiting for Berth on Windows to connect")
+        case .connected(let names): return tx("Bağlı: \(names.joined(separator: ", "))", "Connected: \(names.joined(separator: ", "))")
+        case .remote(let name, _): return tx("Klavye ve fare şu an \(name) bilgisayarında", "Keyboard and mouse are on \(name) now")
+        }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -973,8 +1020,8 @@ private struct WindowsTab: View {
                 Text(tx("Windows klavyesinde macOS için yapılan eşleme (Ctrl → ⌘ gibi) uzak masaüstünde kalkar, tuşlar karşıya kendi adlarıyla gider. Windows App arkaya geçince eşleme geri gelir. Dahili klavyeye dokunulmaz.",
                         "A Mac mapping on a Windows keyboard (like Ctrl → ⌘) is lifted in the remote desktop, so keys reach Windows as labeled. It comes back when Windows App moves to the background. The built-in keyboard isn't touched."))
                     .font(.callout).foregroundStyle(.secondary)
-                if settings.remoteBridgeEnabled {
-                    if !settings.remoteSessionNames.isEmpty {
+                if settings.remoteBridgeEnabled || settings.inputShareEnabled {
+                    if settings.remoteBridgeEnabled, !settings.remoteSessionNames.isEmpty {
                         TextField(tx("Oturum adları", "Session names"), text: $settings.remoteSessionNames, prompt: Text(tx("Boşsa: bu Mac'e bağlı Windows'larla eşleşen oturumlar", "If empty: sessions matching a Windows PC connected to this Mac")))
                     }
                     LabeledContent(tx("Bu Mac'in adı", "This Mac's name")) {
@@ -1005,6 +1052,27 @@ private struct WindowsTab: View {
                 Text(tx("Uzak masaüstü (Windows)", "Remote desktop (Windows)"))
             } footer: {
                 Text(tx("Windows'taki Berth ayarlarına bu Mac'in adını ve kodu girin; bağlantıyı Windows'taki uygulama kurar. Ad bulunamıyorsa ya da bir VPN kullanıyorsanız, aynı ağdaki veya aynı modeme bağlı bilgisayardan bağlanmak için Mac'in adı yerine yerel ağ adresini (.local ya da IP) yazın. Birden çok Windows aynı kodla bağlanabilir. Windows App'te o oturum öndeyken yukarı kaydırma oradaki sahneyi açar ya da kapatır. Uygulamanın kurulu olmadığı oturumlarda Mac'in sahnesi açılır.", "Enter this Mac's name and the code in Berth's settings on Windows; the PC makes the connection. If the name can't be found or you use a VPN, enter the local network address (.local or IP) instead of the Mac's name to connect from a PC on the same network or router. Several Windows PCs can connect with the same code. While that session is in front in Windows App, swiping up opens or closes the scene there. In sessions without Berth, the Mac's scene opens."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(tx("Bu Mac'in klavyesini ve faresini Windows ile paylaş", "Share this Mac's keyboard and mouse with Windows"), isOn: $settings.inputShareEnabled)
+                if settings.inputShareEnabled {
+                    ForEach(settings.inputShareSides.keys.sorted(), id: \.self) { name in
+                        Picker(name, selection: settings.inputShareSide(for: name)) {
+                            Text(tx("Monitörün solunda (⌃⌥2)", "Left of the monitor (⌃⌥2)")).tag("left")
+                            Text(tx("Monitörün sağında (⌃⌥3)", "Right of the monitor (⌃⌥3)")).tag("right")
+                        }
+                    }
+                    Toggle(tx("Panoyu eşitle (kopyala-yapıştır)", "Sync the clipboard (copy and paste)"), isOn: $settings.inputShareClipboard)
+                    LabeledContent(tx("Durum", "Status")) {
+                        Text(shareStatus).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text(tx("Klavye ve fare paylaşımı", "Keyboard and mouse sharing"))
+            } footer: {
+                Text(tx("⌃⌥1 Mac'e, ⌃⌥2 soldaki, ⌃⌥3 sağdaki bilgisayara geçirir (Mac klavyesinde boşluğun yanındaki tuş + Option; Windows klavyesinde Ctrl+Alt). Mac'te Shift basılıyken imleci sol ya da sağ kenara itmek o yandaki bilgisayara; Windows'ta Shift basılıyken alt kenar ya da dış kenar (soldakinin solu, sağdakinin sağı) Mac'e, iç kenar öbür bilgisayara geçirir. Esc'e bir saniyede üç kez basmak da Mac'e döndürür. Windows'taki Berth'te bu Mac'in adresini ve kodu girip \"Mac'in klavyesini ve faresini kullan\"ı açın. Bağlantı şifrelidir, kod ağdan geçmez. Üç parmak hareketleri, ses ve parlaklık tuşları Mac'te kalır.",
+                        "⌃⌥1 switches to the Mac, ⌃⌥2 to the left PC and ⌃⌥3 to the right PC (on a Mac keyboard the key next to the space bar plus Option; on a Windows keyboard Ctrl+Alt). On the Mac, hold Shift and push the pointer against the left or right edge to go to that PC; in Windows, hold Shift and push against the bottom or outer edge to return to the Mac, or the inner edge to go to the other PC. Pressing Esc three times within a second also returns to the Mac. In Berth on Windows, enter this Mac's address and the code, then turn on \"Use the Mac's keyboard and mouse\". The connection is encrypted and the code never crosses the network. Three-finger gestures and the volume and brightness keys stay on the Mac."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             if settings.remoteBridgeEnabled {
