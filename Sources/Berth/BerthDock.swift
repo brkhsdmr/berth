@@ -11,8 +11,9 @@ import BerthCore
 /// tıklamak o ekrandaki pencereyi öne alır, pencere yoksa o ekranda yeni pencere açar.
 ///
 /// Masaüstlerinde hep görünür; tam ekran alanlarına girmez (orada kenara gelince açılan şerit
-/// çalışır, `FullScreenDockController`). Pencerelere yer ayıramaz: büyütülen pencerenin kenarı
-/// Dock'un altında kalır. Liste olaylarla ve ekrandaki pencere dizilimi değişince yenilenir.
+/// çalışır, `FullScreenDockController`). macOS'a yer ayırtamaz; onun yerine Dock'un kenarına kadar
+/// uzanan (büyütülmüş, yaslanmış) pencereler Dock'un üstünde bitecek şekilde kısaltılır (`trim`).
+/// Liste olaylarla ve ekrandaki pencere dizilimi değişince yenilenir.
 @MainActor
 final class ScreenDocks {
     struct ScreenConfig: Equatable {
@@ -26,6 +27,13 @@ final class ScreenDocks {
     var appsWithWindows: ((NSScreen) -> Set<String>)?
     var onChoose: ((DockWatcher.Entry, CGRect, NSScreen) -> Void)?
     var onHover: ((DockWatcher.Item?) -> Void)?
+
+    /// Dock'un ekranda kapladığı kalınlık (kenardan, boşluklarıyla): Berth'in kendi yerleşimleri de
+    /// (yan yana, yeni pencere) bu alanı boş bırakır.
+    nonisolated(unsafe) static var reserved: [CGDirectDisplayID: (edge: DockEdge, thickness: CGFloat)] = [:]
+    /// Pencereyi verilen kareye yerleştirir (CG koordinatları).
+    var onTrim: ((pid_t, CGWindowID, CGRect) -> Void)?
+    private var trimmed: [CGWindowID: CGRect] = [:]
 
     private var enabled = false
     private var configs: [String: ScreenConfig] = [:]
@@ -89,8 +97,11 @@ final class ScreenDocks {
     private func start() {
         guard timer == nil else { return }
         // Pencere bir ekrandan öbürüne taşınınca ya da açılıp kapanınca: ucuz bir imza değişirse yenilenir.
-        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh(force: false) }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refresh(force: false)
+                self?.trim()
+            }
         }
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
@@ -113,6 +124,49 @@ final class ScreenDocks {
         observers = []
         bars.values.forEach { $0.panel.orderOut(nil) }
         bars = [:]
+        Self.reserved = [:]
+        trimmed = [:]
+    }
+
+    /// Dock'un kenarına dayanan pencereleri Dock'un üstünde bitirir. Yalnızca kenara tam oturan
+    /// pencereler (büyütme, yaslama): kullanıcının elle yerleştirdiği pencereye dokunulmaz. Fare
+    /// düğmesi basılıyken (sürükleme, boyutlandırma) ve tam ekran alanında çalışmaz.
+    private func trim() {
+        guard enabled, !Self.reserved.isEmpty, NSEvent.pressedMouseButtons == 0 else { return }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        var seen: Set<CGWindowID> = []
+        for info in list where (info[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != ownPID,
+                  let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), frame.width > 200, frame.height > 200,
+                  let screen = NSScreen.screens.first(where: { CGDisplayBounds($0.displayID).contains(CGPoint(x: frame.midX, y: frame.midY)) }),
+                  let reserve = Self.reserved[screen.displayID]
+            else { continue }
+            seen.insert(id)
+            if trimmed[id] == frame { continue } // Uygulama küçülmeyi reddetti: aynı karede ısrar edilmez.
+            let visible = screen.visibleFrame
+            let area = CGRect(x: visible.minX, y: mainHeight - visible.maxY, width: visible.width, height: visible.height)
+            var target = frame
+            switch reserve.edge {
+            case .bottom:
+                guard abs(frame.maxY - area.maxY) <= 3 else { continue }
+                target.size.height = area.maxY - reserve.thickness - frame.minY
+            case .left:
+                guard abs(frame.minX - area.minX) <= 3 else { continue }
+                target.origin.x = area.minX + reserve.thickness
+                target.size.width = frame.maxX - target.minX
+            case .right:
+                guard abs(frame.maxX - area.maxX) <= 3 else { continue }
+                target.size.width = area.maxX - reserve.thickness - frame.minX
+            }
+            guard target.width > 200, target.height > 200, !SceneSource.currentSpaceIsFullScreen(on: screen) else { continue }
+            trimmed[id] = frame
+            onTrim?(pid, id, target)
+        }
+        trimmed = trimmed.filter { seen.contains($0.key) }
     }
 
     /// Ekrandaki sıradan pencerelerin sahibi ve ekranı: değişmediyse liste yeniden kurulmaz.
@@ -140,6 +194,7 @@ final class ScreenDocks {
             bar.panel.orderOut(nil)
             bars[id] = nil
         }
+        var reserved: [CGDirectDisplayID: (edge: DockEdge, thickness: CGFloat)] = [:]
         for screen in screens {
             let config = config(for: screen)
             guard config.shown else {
@@ -150,7 +205,13 @@ final class ScreenDocks {
             let bar = bars[screen.displayID] ?? makeBar(screen: screen)
             bars[screen.displayID] = bar
             bar.show(entries(for: screen), edge: config.edge, screen: screen)
+            if bar.panel.isVisible {
+                let frame = bar.panel.frame
+                // Panelin kalınlığı + kenar boşluğu (4) + pencereyle arasındaki boşluk (4).
+                reserved[screen.displayID] = (config.edge, (config.edge.isVertical ? frame.width : frame.height) + 8)
+            }
         }
+        Self.reserved = reserved
     }
 
     private func makeBar(screen: NSScreen) -> Bar {

@@ -425,6 +425,45 @@ enum WindowActivator {
 
     /// Uygulamanın AX pencereleri, CGWindowID'leriyle: üst üste aynı karede duran pencereler
     /// (ör. iki Chrome penceresi) ancak böyle ayırt edilir.
+    /// Yalnızca verilen pencereyi öne alır; uygulamanın öbür pencereleri (ör. başka ekrandaki) yerinde
+    /// kalır. `NSRunningApplication.activate()` ve `AXFrontmost` uygulamanın bütün pencerelerini öne
+    /// getiriyor. Belgesiz SkyLight işlevleri (AltTab ve yabai'nin kullandığı yol) çalışma anında aranır;
+    /// bulunamazsa false döner ve çağıran olağan yola düşer.
+    static func focusOnly(pid: pid_t, windowID: CGWindowID) -> Bool {
+        typealias GetProcess = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
+        typealias SetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UInt32, UInt32) -> Int32
+        typealias PostEvent = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<UInt8>) -> Int32
+        let anywhere = UnsafeMutableRawPointer(bitPattern: -2)
+        let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+        guard let getPointer = dlsym(anywhere, "GetProcessForPID"),
+              let frontPointer = dlsym(skyLight, "_SLPSSetFrontProcessWithOptions"),
+              let postPointer = dlsym(skyLight, "SLPSPostEventRecordTo"),
+              let element = windowElements(pid: pid)[windowID]
+        else { return false }
+        var psn = ProcessSerialNumber()
+        guard unsafeBitCast(getPointer, to: GetProcess.self)(pid, &psn) == noErr else { return false }
+        // 0x200: kullanıcı eylemi; yalnızca bu pencere öne gelir.
+        guard unsafeBitCast(frontPointer, to: SetFront.self)(&psn, windowID, 0x200) == 0 else { return false }
+        var bytes = [UInt8](repeating: 0, count: 0xf8)
+        bytes[0x04] = 0xf8
+        bytes[0x3a] = 0x10
+        withUnsafeBytes(of: windowID) { raw in for i in 0..<4 { bytes[0x3c + i] = raw[i] } }
+        for i in 0x20..<0x30 { bytes[i] = 0xff }
+        let post = unsafeBitCast(postPointer, to: PostEvent.self)
+        bytes[0x08] = 0x01
+        _ = post(&psn, &bytes)
+        bytes[0x08] = 0x02
+        _ = post(&psn, &bytes)
+        _ = performAction(element, kAXRaiseAction)
+        return true
+    }
+
+    /// Küçültülmüş pencereyi Dock'tan geri açar (uygulamayı etkinleştirmeden). Bulunamazsa false.
+    static func unminimize(pid: pid_t, windowID: CGWindowID) -> Bool {
+        guard let element = windowElements(pid: pid)[windowID] else { return false }
+        return setAttribute(element, kAXMinimizedAttribute, false as CFTypeRef) == .success
+    }
+
     /// Uygulamada yeni pencere açar: menü çubuğunda ⌘N kısayollu öğeye basar (dile bağlı değil).
     /// Öğe bulunamazsa false.
     static func openNewWindow(pid: pid_t) -> Bool {

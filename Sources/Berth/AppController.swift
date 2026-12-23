@@ -189,6 +189,10 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         screenDocks.appsWithWindows = { screen in
             Set(SceneSource.snapshot(for: screen, pinned: []).apps.filter { !$0.value.windows.isEmpty }.keys)
         }
+        screenDocks.onTrim = { pid, id, target in
+            guard let element = WindowActivator.windowElements(pid: pid)[id] else { return }
+            Task { @MainActor in try? await WindowActivator.place(element, to: target) }
+        }
         screenDocks.onChoose = { [weak self] entry, frame, screen in _ = self?.dockIconClicked(entry, frame: frame, screen: screen) }
         settings.onBerthDockChange = { [weak self] in self?.configureBerthDock() }
         configureBerthDock()
@@ -692,7 +696,16 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         dockPreview.hide()
         screenDocks.refreshSoon()
         if let window = windows.first {
-            activate(window)
+            // Yalnızca bu ekrandaki pencere öne gelsin; olmuyorsa (başka masaüstü, küçültülmüş) olağan yol.
+            if window.state == .minimized, WindowActivator.unminimize(pid: window.pid, windowID: window.id) {
+                // Geri açılma canlandırması bitince yalnızca o pencere öne alınır.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    if !WindowActivator.focusOnly(pid: window.pid, windowID: window.id) { self?.activate(window) }
+                }
+                return false
+            }
+            let direct = window.state == .visible && WindowActivator.focusOnly(pid: window.pid, windowID: window.id)
+            if !direct { activate(window) }
             return false
         }
         let area = Self.cgVisibleFrame(screen)
@@ -1095,7 +1108,16 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private static func cgVisibleFrame(_ screen: NSScreen) -> CGRect {
         let mainHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
         let visible = screen.visibleFrame
-        return CGRect(x: visible.minX, y: mainHeight - visible.maxY, width: visible.width, height: visible.height)
+        var area = CGRect(x: visible.minX, y: mainHeight - visible.maxY, width: visible.width, height: visible.height)
+        // Berth'in Dock'u macOS'un görünür alanına yansımaz; yeri buradan düşülür.
+        if let reserve = ScreenDocks.reserved[screen.displayID] {
+            switch reserve.edge {
+            case .bottom: area.size.height -= reserve.thickness
+            case .left: area.origin.x += reserve.thickness; area.size.width -= reserve.thickness
+            case .right: area.size.width -= reserve.thickness
+            }
+        }
+        return area
     }
 
     func scene(didToggleFullScreen window: SceneWindow, entering: Bool) {
