@@ -5,8 +5,8 @@ import BerthCore
 ///
 /// macOS'un Dock'u aynı anda tek ekranda durur, başka ekrana komşu kenara yerleşemez (ör. alttaki
 /// dahili ekranın üstündeki harici ekranın alt kenarı) ve ekrana göre süzülemez. Burada her ekran
-/// kendi Dock'unu alır: Dock'a sabitlenen uygulamalar macOS'un Dock'undaki sırayla her ekranda durur,
-/// sabit olmayanlar yalnızca penceresinin bulunduğu ekranda görünür; çalışma noktası o ekranda
+/// kendi Dock'unu alır: Dock'a sabitlenen uygulamalar macOS'un Dock'undaki sırayla ana ekranda durur,
+/// öbür ekranlarda yalnızca o ekranda penceresi olan uygulamalar görünür; çalışma noktası o ekranda
 /// pencere olduğunu gösterir. Simgenin üstüne gelince o ekrandaki pencerelerin önizlemesi açılır;
 /// tıklamak o ekrandaki pencereyi öne alır, pencere yoksa o ekranda yeni pencere açar.
 ///
@@ -68,16 +68,18 @@ final class ScreenDocks {
     /// Görünen Dock'ların kareleri (NSScreen uzayı).
     var frames: [CGRect] { bars.values.filter { $0.panel.isVisible }.map(\.panel.frame) }
 
-    /// O ekranın Dock listesi: sabitler + o ekranda penceresi olanlar.
+    /// O ekranın Dock listesi: o ekranda penceresi olanlar; ana ekranda sabitler de (penceresi olmasa da).
+    /// Öbür ekranlarda penceresiz sabitler listelenmez; hiç pencere yoksa o ekranda Dock görünmez.
     func entries(for screen: NSScreen) -> [DockWatcher.Entry] {
         let present = appsWithWindows?(screen) ?? []
+        let isMain = screen.displayID == CGMainDisplayID()
         var result: [DockWatcher.Entry] = []
         var separator = false
         for var entry in systemEntries?() ?? [] {
             separator = separator || entry.separatorBefore
             let hasWindows = entry.bundleID.map(present.contains) ?? false
             // Finder sabitler listesinde yoktur ama Dock'ta hep durur.
-            let kept = entry.bundleID.map { $0 == "com.apple.finder" || DockKeep.isKept(bundleID: $0) } ?? false
+            let kept = isMain && (entry.bundleID.map { $0 == "com.apple.finder" || DockKeep.isKept(bundleID: $0) } ?? false)
             guard kept || hasWindows else { continue }
             entry.isRunning = hasWindows
             entry.separatorBefore = separator && !result.isEmpty

@@ -205,7 +205,8 @@ enum SceneSource {
         return screens.max { $0.intersection(frame).width * $0.intersection(frame).height < $1.intersection(frame).width * $1.intersection(frame).height }
     }
 
-    static func snapshot(for screen: NSScreen, pinned: [String]) -> SceneSnapshot {
+    /// `allDisplays`: ekran ayrımı açık olsa da bütün ekranların pencereleri (çalışma düzenleri için).
+    static func snapshot(for screen: NSScreen, pinned: [String], allDisplays: Bool = false) -> SceneSnapshot {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && $0.processIdentifier != ownPID
@@ -229,7 +230,7 @@ enum SceneSource {
         }
         let screens = activeDisplayBounds()
         let ownDisplay = CGDisplayBounds(screen.displayID)
-        let filterByDisplay = currentDisplayOnly && screens.count > 1
+        let filterByDisplay = currentDisplayOnly && !allDisplays && screens.count > 1
 
         var windowsByApp: [String: [SceneWindow]] = [:]
         // Pencere başına değil uygulama başına bir sorgu; yalnızca gerektiğinde yapılır.

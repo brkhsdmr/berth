@@ -61,7 +61,7 @@ extension AppController {
     /// pencereler alınmaz: macOS pencereyi alana taşımaya izin vermediği için geri de konamazlar.
     func captureLayout(named name: String) -> WorkspaceLayout {
         let screen = NSScreen.main ?? NSScreen.screens[0]
-        let snapshot = SceneSource.snapshot(for: screen, pinned: [])
+        let snapshot = SceneSource.snapshot(for: screen, pinned: [], allDisplays: true)
         let windows = snapshot.allWindows
             .filter { $0.state == .visible || $0.state == .minimized }
             .sorted { $0.zRank > $1.zRank } // Arkadan öne: geri yüklerken en öndeki en son öne gelir.
@@ -86,14 +86,14 @@ extension AppController {
             let wanted = Set(missing)
             for _ in 0..<16 {
                 try? await Task.sleep(nanoseconds: 500_000_000)
-                let snapshot = SceneSource.snapshot(for: NSScreen.main ?? NSScreen.screens[0], pinned: [])
+                let snapshot = SceneSource.snapshot(for: NSScreen.main ?? NSScreen.screens[0], pinned: [], allDisplays: true)
                 let ready = Set(snapshot.allWindows.filter { $0.state == .visible }.map(\.appID))
                 if wanted.isSubset(of: ready) { break }
             }
         }
 
         let screen = NSScreen.main ?? NSScreen.screens[0]
-        let snapshot = SceneSource.snapshot(for: screen, pinned: [])
+        let snapshot = SceneSource.snapshot(for: screen, pinned: [], allDisplays: true)
         let reachable = snapshot.allWindows.filter { $0.state == .visible || $0.state == .minimized }
         let pairs = LayoutMatcher.match(
             saved: layout.windows,

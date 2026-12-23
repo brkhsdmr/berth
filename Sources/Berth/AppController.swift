@@ -928,6 +928,14 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             return Arrangement(pinned: demo, sizes: store.arrangement.sizes.filter { demo.contains($0.key) })
         }
         #endif
+        // Ana ekran dışındaki ekranlarda, o ekranda penceresi olmayan sabit uygulamalar gösterilmez
+        // (Berth Dock'undaki kuralın aynısı); kayıtlı düzen değişmez.
+        if SceneSource.currentDisplayOnly, NSScreen.screens.count > 1, let screen = activeScreen,
+           screen.displayID != CGMainDisplayID(), let snapshot {
+            var arrangement = store.arrangement
+            arrangement.pinned = arrangement.pinned.filter { !(snapshot.app($0)?.windows.isEmpty ?? true) }
+            return arrangement
+        }
         return store.arrangement
     }
 
@@ -1517,7 +1525,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     func scene(changeArrangement change: (inout Arrangement) -> Void) {
         store.update(change)
         if let snapshot, let screen = activeScreen {
-            scene.applyArrangement(store.arrangement, usable: usableFrame(for: screen, snapshot: snapshot))
+            scene.applyArrangement(sceneArrangement, usable: usableFrame(for: screen, snapshot: snapshot))
         }
     }
 }
