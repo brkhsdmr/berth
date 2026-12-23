@@ -425,6 +425,46 @@ enum WindowActivator {
 
     /// Uygulamanın AX pencereleri, CGWindowID'leriyle: üst üste aynı karede duran pencereler
     /// (ör. iki Chrome penceresi) ancak böyle ayırt edilir.
+    /// Uygulamada yeni pencere açar: menü çubuğunda ⌘N kısayollu öğeye basar (dile bağlı değil).
+    /// Öğe bulunamazsa false.
+    static func openNewWindow(pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar else { return false }
+        func find(_ element: AXUIElement, depth: Int) -> AXUIElement? {
+            for child in children(of: element) {
+                var char: CFTypeRef?, modifiers: CFTypeRef?
+                AXUIElementCopyAttributeValue(child, kAXMenuItemCmdCharAttribute as CFString, &char)
+                AXUIElementCopyAttributeValue(child, kAXMenuItemCmdModifiersAttribute as CFString, &modifiers)
+                if (char as? String)?.uppercased() == "N", (modifiers as? NSNumber)?.intValue ?? 0 == 0 { return child }
+                if depth < 3, let found = find(child, depth: depth + 1) { return found }
+            }
+            return nil
+        }
+        guard let item = find(bar as! AXUIElement, depth: 0) else { return false }
+        return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    /// Uygulamanın odaktaki penceresi `display` üzerinde değilse oraya taşır (CG koordinatları):
+    /// boyutu korur, sığmıyorsa küçültür, alanın ortasına koyar. Taşıdıysa ya da zaten oradaysa true.
+    static func moveFocusedWindow(pid: pid_t, to area: CGRect) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success, let value else { return false }
+        let window = value as! AXUIElement
+        var positionValue: CFTypeRef?, sizeValue: CFTypeRef?
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &positionValue) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeValue) == .success,
+              AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin), AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        else { return false }
+        if area.contains(CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)) { return true }
+        let fitted = CGSize(width: min(size.width, area.width - 40), height: min(size.height, area.height - 40))
+        _ = setPosition(window, CGPoint(x: area.midX - fitted.width / 2, y: area.midY - fitted.height / 2))
+        if fitted != size { _ = setSize(window, fitted) }
+        return true
+    }
+
     static func windowElements(pid: pid_t) -> [CGWindowID: AXUIElement] {
         guard isTrusted, let getWindowID else { return [:] }
         let element = AXUIElementCreateApplication(pid)

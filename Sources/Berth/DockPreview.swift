@@ -277,6 +277,21 @@ final class DockPreviewController {
     var keepDockOpen: (() -> Bool)?
     /// Tam ekran şeridi; imleç üstündeyken önizleme kapanmaz.
     var stripFrame: (() -> CGRect?)?
+    /// Berth'in Dock'u açıkken o ekrandaki kenarı ("bottom" / "left" / "right"); yoksa macOS Dock'ununki.
+    var orientationFor: ((NSScreen) -> String?)?
+    /// Berth'in ekran Dock'ları (NSScreen uzayı); imleç üstündeyken önizleme kapanmaz.
+    var barFrames: (() -> [CGRect])?
+
+    /// Tıklamayla açma (Berth Dock'u): beklemeden gösterir; aynı simgeye ikinci tık kapatır.
+    func toggle(_ item: DockWatcher.Item) {
+        showTask?.cancel()
+        if panel.isVisible, let shown = lastItem, Self.sameIcon(shown, item) {
+            hide()
+            return
+        }
+        currentItem = item
+        present(item)
+    }
 
     var isVisible: Bool { panel.isVisible }
 
@@ -441,7 +456,7 @@ final class DockPreviewController {
             return
         }
 
-        let orientation = UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation") ?? "bottom"
+        let orientation = orientationFor?(screen) ?? UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation") ?? "bottom"
         let size = view.show(app, scale: screen.backingScaleFactor, orientation: orientation, limit: screen.visibleFrame.size)
         background.frame = CGRect(origin: .zero, size: size)
         view.frame = background.bounds
@@ -509,7 +524,8 @@ final class DockPreviewController {
         let dockFrame = liveDockFrame?() ?? currentItem?.frame
         // Dock ile ekran kenarı arasında birkaç noktalık boşluk var: imleç en kenardayken de Dock'ta sayılır.
         let onDock = dockFrame?.insetBy(dx: -14, dy: -14).contains(cursor) ?? false
-        let onStrip = stripFrame?()?.insetBy(dx: -6, dy: -6).contains(mouse) ?? false
+        let onStrip = (stripFrame?()?.insetBy(dx: -6, dy: -6).contains(mouse) ?? false)
+            || (barFrames?().contains { $0.insetBy(dx: -8, dy: -8).contains(mouse) } ?? false)
         if inPanel || onDock || onStrip {
             outsideSince = nil
             return

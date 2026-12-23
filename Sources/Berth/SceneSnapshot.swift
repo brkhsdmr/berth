@@ -194,6 +194,17 @@ extension SceneSnapshot {
 @MainActor
 enum SceneSource {
 
+    /// Açıkken sahne, arama ve Dock önizlemesi yalnızca verilen ekrandaki pencereleri görür (o ekranın
+    /// bütün masaüstleri ve tam ekranları dahil). Tek ekranda bir şey değişmez.
+    nonisolated(unsafe) static var currentDisplayOnly = true
+
+    /// Pencerenin bulunduğu ekran: ortasının düştüğü, yoksa en çok kesiştiği ekran.
+    static func display(of frame: CGRect, in screens: [CGRect]) -> CGRect? {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        if let hit = screens.first(where: { $0.contains(center) }) { return hit }
+        return screens.max { $0.intersection(frame).width * $0.intersection(frame).height < $1.intersection(frame).width * $1.intersection(frame).height }
+    }
+
     static func snapshot(for screen: NSScreen, pinned: [String]) -> SceneSnapshot {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let running = NSWorkspace.shared.runningApplications.filter {
@@ -217,6 +228,8 @@ enum SceneSource {
             return list
         }
         let screens = activeDisplayBounds()
+        let ownDisplay = CGDisplayBounds(screen.displayID)
+        let filterByDisplay = currentDisplayOnly && screens.count > 1
 
         var windowsByApp: [String: [SceneWindow]] = [:]
         // Pencere başına değil uygulama başına bir sorgu; yalnızca gerektiğinde yapılır.
@@ -242,6 +255,7 @@ enum SceneSource {
             let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
             guard alpha > 0.01 else { continue }
             guard !WindowFilter.isParked(frame, screens: screens) else { continue }
+            if filterByDisplay, display(of: frame, in: screens) != ownDisplay { continue }
 
             // İzin yokken ad boş gelir (sınama bayrağında da boş sayılır).
             var title = canReadTitles ? ((info[kCGWindowName as String] as? String)?

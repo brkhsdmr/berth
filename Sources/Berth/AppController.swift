@@ -71,6 +71,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     let splitHandles = SplitHandles()
     let regionMenu = RegionMenu()
     let regionPalette = RegionPalette()
+    let screenDocks = ScreenDocks()
     let regionDock = RegionPalette(mode: .dock)
     /// Dock'taki Berth simgesine tıklanınca odak geri verilecek uygulama.
     private var lastOtherApp: NSRunningApplication?
@@ -101,6 +102,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         DockAutoHide.release()
+        SystemDockHider.suspend()
         mouseTuner.shutdown()
         remoteKeyboard.shutdown()
         clamshell.shutdown()
@@ -155,26 +157,41 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         settings.onDockPreviewsChange = { [weak self] enabled in
             guard let self else { return }
-            if enabled || self.settings.regionDockEnabled { self.dockWatcher.start() } else { self.dockWatcher.stop() }
+            if enabled || self.settings.regionDockEnabled || self.settings.berthDockEnabled { self.dockWatcher.start() } else { self.dockWatcher.stop() }
             if !enabled { self.dockPreview.hide() }
         }
         dockPreview.stripFrame = { [weak self] in self?.fullScreenDock.frame }
-        dockPreview.keepDockOpen = { [weak self] in self?.settings.keepDockOpenDuringPreview ?? false }
+        dockPreview.keepDockOpen = { [weak self] in !SystemDockHider.isHiding && (self?.settings.keepDockOpenDuringPreview ?? false) }
+        dockPreview.barFrames = { [weak self] in self?.screenDocks.frames ?? [] }
+        dockPreview.orientationFor = { [weak self] screen in self?.screenDocks.edge(for: screen)?.rawValue }
         fullScreenDock.entries = { [weak self] in self?.dockWatcher.applicationEntries() ?? [] }
         fullScreenDock.liveDockFrame = { [weak self] in self?.dockWatcher.liveDockFrame() }
         fullScreenDock.isBlocked = { [weak self] in
             guard let self else { return true }
-            if self.isOpen || self.isPlacingSpace || !self.settings.dockPreviewsEnabled { return true }
+            if self.isOpen || self.isPlacingSpace || !(self.settings.dockPreviewsEnabled || self.settings.berthDockEnabled) { return true }
             return !self.settings.fullScreenDockInWindowsApp
                 && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.windowsAppID
         }
         fullScreenDock.isMouseInPreview = { [weak self] in self?.dockPreview.isMouseInPanel ?? false }
         fullScreenDock.onHover = { [weak self] item in self?.dockPreview.dockItemChanged(item) }
-        fullScreenDock.onChoose = { [weak self] entry in self?.launchOrActivate(entry) }
-        settings.onFullScreenDockChange = { [weak self] enabled in
-            if enabled { self?.fullScreenDock.start() } else { self?.fullScreenDock.stop() }
+        screenDocks.onHover = { [weak self] item in
+            guard let self, !self.isOpen else { return }
+            self.dockPreview.dockItemChanged(item)
         }
-        if settings.fullScreenDockEnabled { fullScreenDock.start() }
+        fullScreenDock.onChoose = { [weak self] entry, frame, screen in
+            guard let self else { return false }
+            if self.settings.berthDockEnabled { return self.dockIconClicked(entry, frame: frame, screen: screen) }
+            self.launchOrActivate(entry)
+            return false
+        }
+        settings.onFullScreenDockChange = { [weak self] _ in self?.configureBerthDock() }
+        screenDocks.systemEntries = { [weak self] in self?.dockWatcher.applicationEntries() ?? [] }
+        screenDocks.appsWithWindows = { screen in
+            Set(SceneSource.snapshot(for: screen, pinned: []).apps.filter { !$0.value.windows.isEmpty }.keys)
+        }
+        screenDocks.onChoose = { [weak self] entry, frame, screen in _ = self?.dockIconClicked(entry, frame: frame, screen: screen) }
+        settings.onBerthDockChange = { [weak self] in self?.configureBerthDock() }
+        configureBerthDock()
         settings.onWindowsAppEdgesChange = { [weak self] in self?.configureEdgeGuard() }
         clamshell.onStateChange = { [weak self] state, holding in
             self?.settings.clamshellHelperState = state
@@ -638,7 +655,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
     private func configureRegionPalettes() {
         regionPalette.configure(enabled: settings.regionPaletteEnabled, hover: settings.regionPaletteHover)
         regionDock.configure(enabled: settings.regionDockEnabled, hover: settings.regionPaletteHover)
-        if settings.regionDockEnabled { dockWatcher.start() } else if !settings.dockPreviewsEnabled { dockWatcher.stop() }
+        if settings.regionDockEnabled { dockWatcher.start() } else if !settings.dockPreviewsEnabled, !settings.berthDockEnabled { dockWatcher.stop() }
     }
 
     /// Dock'taki Berth simgesine tıklandı: bölge menüsü açıksa yer değiştir, odağı geri ver.
@@ -650,6 +667,64 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             if NSApp.isActive, let previous, !previous.isTerminated { previous.activate() }
         }
         return false
+    }
+
+    /// Berth'in ekran Dock'ları, macOS Dock'unun gizlenmesi ve sahnenin ekran ayrımı.
+    private func configureBerthDock() {
+        SceneSource.currentDisplayOnly = settings.sceneCurrentDisplayOnly
+        let on = settings.berthDockEnabled
+        if on { dockWatcher.start() }
+        if on, settings.berthDockHidesSystem { SystemDockHider.hide() } else { SystemDockHider.restore() }
+        fullScreenDock.edgeFor = on ? { [weak self] screen in self?.screenDocks.edge(for: screen) } : nil
+        fullScreenDock.entriesFor = on ? { [weak self] screen in self?.screenDocks.entries(for: screen) ?? [] } : nil
+        if on || settings.fullScreenDockEnabled { fullScreenDock.start() } else { fullScreenDock.stop() }
+        screenDocks.configure(enabled: on, configs: settings.berthDockConfigs)
+        // Dock yeniden başladıysa listesi biraz sonra okunabilir olur.
+        if on { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.screenDocks.refreshSoon() } }
+    }
+
+    /// Berth Dock'unda simgeye tıklandı: o ekrandaki (en öndeki) penceresi öne gelir. O ekranda penceresi
+    /// yoksa orada yeni pencere açılır: çalışan uygulamada ⌘N menü öğesine basılır, kapalıysa uygulama
+    /// açılır; pencere başka ekranda belirirse bu ekrana taşınır.
+    private func dockIconClicked(_ entry: DockWatcher.Entry, frame: CGRect, screen: NSScreen) -> Bool {
+        let snapshot = SceneSource.snapshot(for: screen, pinned: [])
+        let windows = entry.bundleID.flatMap { snapshot.app($0) }?.windows ?? []
+        dockPreview.hide()
+        screenDocks.refreshSoon()
+        if let window = windows.first {
+            activate(window)
+            return false
+        }
+        let area = Self.cgVisibleFrame(screen)
+        let running = entry.bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+        if let running {
+            // Var olan pencere (başka ekrandaki) taşınmasın: yalnızca bundan sonra açılan alınır.
+            let existing = Set(WindowActivator.windowElements(pid: running.processIdentifier).keys)
+            running.activate()
+            // Etkinleşme biraz sürer; menü ondan sonra basılır.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                if !WindowActivator.openNewWindow(pid: running.processIdentifier) { self?.launchOrActivate(entry) }
+                self?.bringNewWindow(of: entry, to: area, excluding: existing, attempts: 12)
+            }
+        } else {
+            launchOrActivate(entry)
+            bringNewWindow(of: entry, to: area, excluding: [], attempts: 40)
+        }
+        return false
+    }
+
+    /// Yeni açılan pencere hazır olunca (0,25 sn arayla denenir) istenen ekrana alınır.
+    private func bringNewWindow(of entry: DockWatcher.Entry, to area: CGRect, excluding existing: Set<CGWindowID>, attempts: Int) {
+        guard attempts > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            let app = entry.bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+            if let app, app.isActive, let focused = WindowActivator.focusedWindowID(pid: app.processIdentifier), !existing.contains(focused),
+               WindowActivator.moveFocusedWindow(pid: app.processIdentifier, to: area) {
+                self?.screenDocks.refreshSoon()
+                return
+            }
+            self?.bringNewWindow(of: entry, to: area, excluding: existing, attempts: attempts - 1)
+        }
     }
 
     private func configureInputShare() {

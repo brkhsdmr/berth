@@ -15,7 +15,13 @@ final class FullScreenDockController {
     /// Kaplama açıkken ya da alan yerleştirilirken şerit açılmaz.
     var isBlocked: (() -> Bool)?
     var onHover: ((DockWatcher.Item?) -> Void)?
-    var onChoose: ((DockWatcher.Entry) -> Void)?
+    /// Simgeye tıklandı (simgenin CGWindowList uzayındaki karesi ve ekranıyla). `true` dönerse şerit
+    /// açık kalır (önizleme açıldı).
+    var onChoose: ((DockWatcher.Entry, CGRect, NSScreen) -> Bool)?
+    /// Berth'in ekran Dock'u açıkken: o ekranın kenarı (nil ise şerit o ekranda açılmaz) ve listesi.
+    var edgeFor: ((NSScreen) -> DockEdge?)?
+    var entriesFor: ((NSScreen) -> [DockWatcher.Entry])?
+    private var shownScreen: NSScreen?
     /// İmleç önizleme panelindeyse şerit açık kalır.
     var isMouseInPreview: (() -> Bool)?
 
@@ -59,9 +65,9 @@ final class FullScreenDockController {
         panel.contentView = background
 
         view.onHover = { [weak self] item in self?.onHover?(item) }
-        view.onChoose = { [weak self] entry in
-            self?.hide()
-            self?.onChoose?(entry)
+        view.onChoose = { [weak self] entry, frame in
+            guard let self, let screen = self.shownScreen else { return }
+            if self.onChoose?(entry, frame, screen) != true { self.hide() }
         }
     }
 
@@ -104,14 +110,15 @@ final class FullScreenDockController {
     }
     #endif
 
-    private func edge() -> DockEdge {
-        DockEdge(orientation: UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation"))
+    private func edge(for screen: NSScreen) -> DockEdge? {
+        if let edgeFor { return edgeFor(screen) }
+        return DockEdge(orientation: UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation"))
     }
 
     private func touchedScreen() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }),
-              edge().isTouched(by: mouse, screen: screen.frame)
+              let edge = edge(for: screen), edge.isTouched(by: mouse, screen: screen.frame)
         else { return nil }
         return screen
     }
@@ -126,7 +133,7 @@ final class FullScreenDockController {
             DockTrace.log("serit: asil Dock acik \(dock)")
             return
         }
-        guard let list = entries?(), !list.isEmpty else {
+        guard let list = entriesFor?(screen) ?? entries?(), !list.isEmpty else {
             DockTrace.log("serit: Dock listesi okunamadi")
             return
         }
@@ -136,7 +143,8 @@ final class FullScreenDockController {
     // MARK: Gösterme
 
     private func show(_ list: [DockWatcher.Entry], on screen: NSScreen) {
-        let edge = edge()
+        guard let edge = edge(for: screen) else { return }
+        shownScreen = screen
         let saved = UserDefaults(suiteName: "com.apple.dock")?.object(forKey: "tilesize") as? CGFloat ?? 48
         let available = (edge.isVertical ? screen.frame.height : screen.frame.width) - 40
         let separators = CGFloat(list.filter(\.separatorBefore).count)
@@ -201,7 +209,8 @@ final class FullScreenDockController {
 /// Şeridin içi: Dock sırasıyla simgeler, ayraçlar ve çalışma noktaları.
 final class DockStripView: NSView {
     var onHover: ((DockWatcher.Item?) -> Void)?
-    var onChoose: ((DockWatcher.Entry) -> Void)?
+    /// Tıklanan simge ve CGWindowList uzayındaki karesi.
+    var onChoose: ((DockWatcher.Entry, CGRect) -> Void)?
 
     private struct Icon {
         var entry: DockWatcher.Entry
@@ -305,16 +314,19 @@ final class DockStripView: NSView {
         CATransaction.commit()
         hovered = next
 
-        guard let next, let window else {
+        guard let next, let frame = screenFrame(of: next) else {
             onHover?(nil)
             return
         }
-        // Önizleme simgenin yanına oturur; kare CGWindowList uzayında verilir.
-        let inWindow = convert(icons[next].frame, to: nil)
-        let onScreen = window.convertToScreen(inWindow)
-        let frame = CGRect(x: onScreen.minX, y: primaryHeight - onScreen.maxY, width: onScreen.width, height: onScreen.height)
         let entry = icons[next].entry
         onHover?(DockWatcher.Item(title: entry.title, bundleID: entry.bundleID, frame: frame, isFixedFrame: true))
+    }
+
+    /// Önizleme simgenin yanına oturur; kare CGWindowList uzayında verilir.
+    private func screenFrame(of index: Int) -> CGRect? {
+        guard let window else { return nil }
+        let onScreen = window.convertToScreen(convert(icons[index].frame, to: nil))
+        return CGRect(x: onScreen.minX, y: primaryHeight - onScreen.maxY, width: onScreen.width, height: onScreen.height)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -324,8 +336,8 @@ final class DockStripView: NSView {
     override func mouseUp(with event: NSEvent) {
         let released = index(at: convert(event.locationInWindow, from: nil))
         defer { pressed = nil }
-        guard let released, released == pressed else { return }
-        onChoose?(icons[released].entry)
+        guard let released, released == pressed, let frame = screenFrame(of: released) else { return }
+        onChoose?(icons[released].entry, frame)
     }
 }
 

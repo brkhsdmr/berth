@@ -43,6 +43,10 @@ final class AppSettings: ObservableObject {
         static let clamshellWithoutDisplay = "clamshellSleepWithoutDisplay"
         static let clamshellLidTimeout = "clamshellLidTimeoutMinutes"
         static let keepDockOpen = "keepDockOpenDuringPreview"
+        static let berthDock = "berthDockEnabled"
+        static let berthDockScreens = "berthDockScreens"
+        static let berthDockHidesSystem = "berthDockHidesSystem"
+        static let sceneCurrentDisplayOnly = "sceneCurrentDisplayOnly"
         static let windowPreviews = "windowPreviewsEnabled"
         static let otherAppsScroll = "otherAppsScrollEnabled"
         static let trackpadGesture = "trackpadGestureEnabled"
@@ -290,6 +294,35 @@ final class AppSettings: ObservableObject {
     @Published var clamshellHolding = false
 
     /// Dock otomatik gizliyken önizleme açık kaldıkça Dock gizlenmez.
+    /// Berth'in ekran Dock'ları (`ScreenDocks`) ve macOS Dock'unun gizlenmesi (`SystemDockHider`).
+    @Published var berthDockEnabled: Bool {
+        didSet { UserDefaults.standard.set(berthDockEnabled, forKey: Key.berthDock); onBerthDockChange?() }
+    }
+    @Published var berthDockHidesSystem: Bool {
+        didSet { UserDefaults.standard.set(berthDockHidesSystem, forKey: Key.berthDockHidesSystem); onBerthDockChange?() }
+    }
+    /// Ekran kimliği → ["shown": Bool, "edge": "bottom" | "left" | "right"].
+    @Published var berthDockScreens: [String: [String: Any]] {
+        didSet { UserDefaults.standard.set(berthDockScreens, forKey: Key.berthDockScreens); onBerthDockChange?() }
+    }
+    var berthDockConfigs: [String: ScreenDocks.ScreenConfig] {
+        berthDockScreens.mapValues {
+            ScreenDocks.ScreenConfig(shown: $0["shown"] as? Bool ?? true, edge: DockEdge(orientation: $0["edge"] as? String))
+        }
+    }
+    func berthDockShown(_ key: String) -> Binding<Bool> {
+        Binding(get: { self.berthDockScreens[key]?["shown"] as? Bool ?? true },
+                set: { self.berthDockScreens[key, default: [:]]["shown"] = $0 })
+    }
+    func berthDockEdge(_ key: String) -> Binding<String> {
+        Binding(get: { self.berthDockScreens[key]?["edge"] as? String ?? "bottom" },
+                set: { self.berthDockScreens[key, default: [:]]["edge"] = $0 })
+    }
+    /// Sahne, arama ve önizleme yalnızca bulunulan ekranın pencerelerini göstersin.
+    @Published var sceneCurrentDisplayOnly: Bool {
+        didSet { UserDefaults.standard.set(sceneCurrentDisplayOnly, forKey: Key.sceneCurrentDisplayOnly); onBerthDockChange?() }
+    }
+    var onBerthDockChange: (() -> Void)?
     @Published var keepDockOpenDuringPreview: Bool {
         didSet { UserDefaults.standard.set(keepDockOpenDuringPreview, forKey: Key.keepDockOpen) }
     }
@@ -431,6 +464,10 @@ final class AppSettings: ObservableObject {
         clamshellWithoutDisplay = defaults.object(forKey: Key.clamshellWithoutDisplay) as? Bool ?? false
         clamshellLidTimeout = defaults.object(forKey: Key.clamshellLidTimeout) as? Int ?? 0
         keepDockOpenDuringPreview = defaults.object(forKey: Key.keepDockOpen) as? Bool ?? true
+        berthDockEnabled = defaults.object(forKey: Key.berthDock) as? Bool ?? false
+        berthDockHidesSystem = defaults.object(forKey: Key.berthDockHidesSystem) as? Bool ?? true
+        berthDockScreens = defaults.dictionary(forKey: Key.berthDockScreens) as? [String: [String: Any]] ?? [:]
+        sceneCurrentDisplayOnly = defaults.object(forKey: Key.sceneCurrentDisplayOnly) as? Bool ?? true
         otherAppsScrollEnabled = defaults.object(forKey: Key.otherAppsScroll) as? Bool ?? false
         // Eski açık/kapalı ayarı: kapalıysa kapalı kalır.
         if let saved = defaults.dictionary(forKey: Key.trackpadGestures) as? [String: String] {
@@ -1194,6 +1231,41 @@ private struct UsageTab: View {
                 Text(tx("Sabit olmayan uygulamalar sahnenin altında kendi hücreleri ve önizlemeleriyle listelenir. Kapalıyken yalnızca alt sıradaki çipler görünür.", "Apps you haven't pinned are listed below the scene with their own cells and previews. When off, only the row of chips at the bottom is shown."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(tx("Yalnızca bulunulan ekranın pencerelerini göster", "Show only the current display's windows"), isOn: $settings.sceneCurrentDisplayOnly)
+                Text(tx("Birden çok ekranda sahne, arama ve Dock önizlemesi imlecin olduğu ekrandaki pencereleri gösterir (o ekranın bütün masaüstleri ve tam ekranları).", "With several displays, the scene, search and Dock previews show the windows on the display the pointer is on (all of that display's desktops and full-screen spaces)."))
+                    .font(.callout).foregroundStyle(.secondary)
+            } header: {
+                Text(tx("Ekranlar", "Displays"))
+            }
+            Section {
+                Toggle(tx("Her ekranda Berth'in Dock'unu göster", "Show Berth's Dock on every display"), isOn: $settings.berthDockEnabled)
+                if settings.berthDockEnabled {
+                    Toggle(tx("macOS'un Dock'unu gizle", "Hide the macOS Dock"), isOn: $settings.berthDockHidesSystem)
+                    ForEach(NSScreen.screens, id: \.displayID) { screen in
+                        let key = ScreenDocks.key(for: screen)
+                        LabeledContent(screen.localizedName) {
+                            HStack(spacing: 10) {
+                                Picker("", selection: settings.berthDockEdge(key)) {
+                                    Text(tx("Altta", "Bottom")).tag("bottom")
+                                    Text(tx("Solda", "Left")).tag("left")
+                                    Text(tx("Sağda", "Right")).tag("right")
+                                }
+                                .labelsHidden()
+                                .frame(width: 110)
+                                .disabled(!settings.berthDockShown(key).wrappedValue)
+                                Toggle("", isOn: settings.berthDockShown(key)).labelsHidden()
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text(tx("Berth Dock'u", "Berth's Dock"))
+            } footer: {
+                Text(tx("Her ekran kendi Dock'unu alır: Dock'a sabitlediğiniz uygulamalar her ekranda, öbürleri yalnızca penceresinin olduğu ekranda görünür; nokta o ekranda pencere olduğunu gösterir. Tıklayınca pencere yoksa uygulama açılır, bir pencere varsa öne gelir, birden çoksa önizleme açılır. Tam ekranda kenara gelince açılır. macOS'un Dock'u gizlenirken Dock bir kez yeniden başlar; Berth kapanınca geri gelir. Sabitleme ve sıra macOS'un Dock'undan okunur. Büyütülen pencerenin kenarı Dock'un altında kalabilir.",
+                        "Each display gets its own Dock: apps you keep in the Dock appear on every display, the rest only where they have a window; the dot means there's a window on that display. Clicking opens the app if it has no window there, brings the window forward if there's one, or opens the previews if there are several. In full screen it opens at the edge. Hiding the macOS Dock restarts it once; it comes back when Berth quits. Pinned apps and their order come from the macOS Dock. A zoomed window's edge may sit under the Dock."))
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Section("Dock") {
                 Toggle(tx("Dock simgesinin üstüne gelince pencereleri göster", "Show windows when hovering a Dock icon"), isOn: $settings.dockPreviewsEnabled)
