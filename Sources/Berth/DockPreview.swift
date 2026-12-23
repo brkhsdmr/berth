@@ -27,6 +27,19 @@ final class DockWatcher {
         var separatorBefore: Bool
     }
 
+    /// Bildirim rozetleri (macOS Dock'unun `AXStatusLabel`'ı, ör. "3"): uygulama kimliği → metin. Dock gizliyken de okunur.
+    func badges() -> [String: String] {
+        guard let list, let items = Self.attribute(list, kAXChildrenAttribute) as? [AXUIElement] else { return [:] }
+        var result: [String: String] = [:]
+        for item in items {
+            guard let badge = Self.attribute(item, "AXStatusLabel") as? String, !badge.isEmpty,
+                  let url = Self.attribute(item, kAXURLAttribute) as? URL, let id = Bundle(url: url)?.bundleIdentifier
+            else { continue }
+            result[id] = badge
+        }
+        return result
+    }
+
     var onChange: ((Item?) -> Void)?
 
     private var selected: AXUIElement?
@@ -916,10 +929,16 @@ final class DockPreviewView: NSView {
 enum DockKeep {
     /// `com.apple.dock persistent-apps` içinde mi.
     static func isKept(bundleID: String) -> Bool {
+        // Berth Dock'u açıkken sabitler Berth'in kendi listesinden (`DockPins`).
+        if let pins = BerthPins.active { return pins.contains(bundleID) }
+        return systemPins().contains(bundleID)
+    }
+
+    /// macOS Dock'unda tutulan uygulamalar, sırasıyla.
+    static func systemPins() -> [String] {
         CFPreferencesAppSynchronize("com.apple.dock" as CFString)
-        guard let apps = CFPreferencesCopyAppValue("persistent-apps" as CFString, "com.apple.dock" as CFString) as? [[String: Any]]
-        else { return false }
-        return apps.contains { (($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) == bundleID }
+        let apps = CFPreferencesCopyAppValue("persistent-apps" as CFString, "com.apple.dock" as CFString) as? [[String: Any]] ?? []
+        return apps.compactMap { ($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String }
     }
 
     private static let titles: (options: Set<String>, keep: Set<String>, remove: Set<String>) = {
@@ -939,6 +958,10 @@ enum DockKeep {
 
     /// Uygulamayı Dock'tan çıkarır. Çalışıyorsa simge uygulama kapanana kadar durur (macOS'ta da öyle).
     static func remove(bundleID: String) async -> Bool {
+        if BerthPins.active != nil {
+            BerthPins.update { $0.unpin(bundleID) }
+            return true
+        }
         guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first,
               let list = (attribute(AXUIElementCreateApplication(dock.processIdentifier), kAXChildrenAttribute) as? [AXUIElement])?.first,
               let items = attribute(list, kAXChildrenAttribute) as? [AXUIElement],

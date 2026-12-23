@@ -27,6 +27,10 @@ final class ScreenDocks {
     var appsWithWindows: ((NSScreen) -> Set<String>)?
     var onChoose: ((DockWatcher.Entry, CGRect, NSScreen) -> Void)?
     var onHover: ((DockWatcher.Item?) -> Void)?
+    var menuFor: ((DockWatcher.Entry, NSScreen) -> NSMenu?)?
+    /// Bildirim rozetleri (uygulama kimliği → metin).
+    var badges: (() -> [String: String])?
+    private var ticks = 0
 
     /// Dock'un ekranda kapladığı kalınlık (kenardan, boşluklarıyla): Berth'in kendi yerleşimleri de
     /// (yan yana, yeni pencere) bu alanı boş bırakır.
@@ -77,25 +81,32 @@ final class ScreenDocks {
     /// Görünen Dock'ların kareleri (NSScreen uzayı).
     var frames: [CGRect] { bars.values.filter { $0.panel.isVisible }.map(\.panel.frame) }
 
-    /// O ekranın Dock listesi: o ekranda penceresi olanlar; ana ekranda sabitler de (penceresi olmasa da).
-    /// Öbür ekranlarda penceresiz sabitler listelenmez; hiç pencere yoksa o ekranda Dock görünmez.
+    /// O ekranın Dock listesi: sabitler Berth'in sırasıyla (`BerthPins`), ardından ayraçla öbürleri.
+    /// Ana ekranda sabitler hep durur; öbür ekranlarda yalnızca o ekranda penceresi olanlar listelenir,
+    /// hiç pencere yoksa o ekranda Dock görünmez.
     func entries(for screen: NSScreen) -> [DockWatcher.Entry] {
         let present = appsWithWindows?(screen) ?? []
-        let isMain = screen.displayID == CGMainDisplayID()
-        var result: [DockWatcher.Entry] = []
-        var separator = false
-        for var entry in systemEntries?() ?? [] {
-            separator = separator || entry.separatorBefore
-            let hasWindows = entry.bundleID.map(present.contains) ?? false
-            // Finder sabitler listesinde yoktur ama Dock'ta hep durur.
-            let kept = isMain && (entry.bundleID.map { $0 == "com.apple.finder" || DockKeep.isKept(bundleID: $0) } ?? false)
-            guard kept || hasWindows else { continue }
-            entry.isRunning = hasWindows
-            entry.separatorBefore = separator && !result.isEmpty
-            separator = false
-            result.append(entry)
+        let system = systemEntries?() ?? []
+        let byID = Dictionary(system.compactMap { entry in entry.bundleID.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
+        let order = BerthPins.current.arrange(present: present, others: system.compactMap(\.bundleID),
+                                              showsAllPins: screen.displayID == CGMainDisplayID())
+        func entry(_ id: String) -> DockWatcher.Entry? {
+            var result = byID[id] ?? Self.entry(bundleID: id)
+            result?.isRunning = present.contains(id)
+            result?.separatorBefore = false
+            return result
         }
-        return result
+        let pinned = order.pinned.compactMap(entry)
+        var rest = order.rest.compactMap(entry)
+        if !pinned.isEmpty, !rest.isEmpty { rest[0].separatorBefore = true }
+        return pinned + rest
+    }
+
+    /// macOS'un Dock'unda olmayan sabit uygulama (Berth'te sabitlenmiş, kapalı).
+    private static func entry(bundleID: String) -> DockWatcher.Entry? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        return DockWatcher.Entry(title: InstalledApps.name(bundleURL: url, fallback: bundleID), bundleID: bundleID, url: url,
+                                 icon: NSWorkspace.shared.icon(forFile: url.path), isRunning: false, separatorBefore: false)
     }
 
     func refreshSoon() {
@@ -113,6 +124,7 @@ final class ScreenDocks {
                 self?.refresh(force: false)
                 self?.trim()
                 self?.keepOtherDisplaysOrder()
+                self?.updateBadges()
             }
         }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -138,6 +150,13 @@ final class ScreenDocks {
         bars = [:]
         Self.reserved = [:]
         trimmed = [:]
+    }
+
+    /// Rozetler 2 sn'de bir okunur.
+    private func updateBadges() {
+        ticks += 1
+        guard ticks % 8 == 1, !bars.isEmpty, let next = badges?() else { return }
+        bars.values.forEach { $0.view.setBadges(next) }
     }
 
     /// Bir pencere küçültülünce ya da kapanınca macOS odağı aynı uygulamanın kalan penceresine verir
@@ -269,6 +288,20 @@ final class ScreenDocks {
         let bar = Bar()
         let id = screen.displayID
         bar.view.onHover = { [weak self] item in self?.onHover?(item) }
+        bar.view.menuFor = { [weak self] entry in
+            guard let self, let screen = NSScreen.screens.first(where: { $0.displayID == id }) else { return nil }
+            return self.menuFor?(entry, screen)
+        }
+        bar.view.onDrop = { [weak self] app, previous, next in
+            BerthPins.update { $0.drop(app, previous: previous, next: next) }
+            self?.refresh(force: true)
+        }
+        bar.view.onDropOutside = { [weak self] app in
+            guard app != "com.apple.finder" else { return }
+            BerthPins.update { $0.unpin(app) }
+            self?.refresh(force: true)
+        }
+        ticks = 0 // Yeni Dock rozetlerini hemen alsın.
         bar.view.onChoose = { [weak self] entry, frame in
             guard let self, let screen = NSScreen.screens.first(where: { $0.displayID == id }) else { return }
             self.onChoose?(entry, frame, screen)
@@ -313,6 +346,7 @@ final class ScreenDocks {
         }
 
         func show(_ list: [DockWatcher.Entry], edge: DockEdge, screen: NSScreen) {
+            guard !view.isDragging else { return }
             guard !list.isEmpty else {
                 panel.orderOut(nil)
                 shown = []
@@ -329,6 +363,7 @@ final class ScreenDocks {
             let area = edge.isVertical ? screen.visibleFrame.union(CGRect(x: screen.frame.minX, y: screen.visibleFrame.minY, width: screen.frame.width, height: screen.visibleFrame.height)) : screen.frame
             let target = edge.stripFrame(length: length, thickness: iconSize + 2 * padding, screen: area)
 
+            // Rozet simgenin köşesinden taşar; panel kırpmasın diye boşluk yeter (padding 8).
             let key = list.map { "\($0.bundleID ?? $0.title):\($0.isRunning):\($0.separatorBefore)" } + ["\(iconSize)", edge.rawValue]
             if key != shown || target != shownFrame {
                 shown = key
@@ -341,6 +376,80 @@ final class ScreenDocks {
             }
             if !panel.isVisible { panel.orderFrontRegardless() }
         }
+    }
+}
+
+/// Berth Dock'unun sabitleri. İlk kullanımda macOS Dock'undaki sıradan (başına Finder) alınır.
+@MainActor
+enum BerthPins {
+    private static let key = "berthDockPins"
+    /// Berth Dock'u açık mı; kapalıyken macOS Dock'unun sabitleri geçerlidir.
+    static var enabled = false
+    static var onChange: (() -> Void)?
+
+    static var current: DockPins {
+        if let saved = UserDefaults.standard.stringArray(forKey: key) { return DockPins(saved) }
+        let first = DockPins(["com.apple.finder"] + DockKeep.systemPins())
+        UserDefaults.standard.set(first.ids, forKey: key)
+        return first
+    }
+    static var active: DockPins? { enabled ? current : nil }
+
+    static func update(_ change: (inout DockPins) -> Void) {
+        var pins = current
+        change(&pins)
+        guard pins != current else { return }
+        UserDefaults.standard.set(pins.ids, forKey: key)
+        onChange?()
+    }
+}
+
+/// Berth beklenmedik biçimde kapanırsa (çökme, zorla kapatma) macOS'un Dock'unu geri getiren bekçi:
+/// aynı programın `--dock-guard <pid>` ile açılan ikinci kopyası. Uygulamanın çıkışını çekirdek
+/// bildirir (yoklama yok); 4 sn içinde Berth yeniden açılmadıysa Dock görünür yapılır.
+enum DockGuard {
+    private static var process: Process?
+
+    static func start() {
+        guard process?.isRunning != true, let url = Bundle.main.executableURL else { return }
+        let next = Process()
+        next.executableURL = url
+        next.arguments = ["--dock-guard", "\(ProcessInfo.processInfo.processIdentifier)"]
+        next.standardOutput = FileHandle.nullDevice
+        next.standardError = FileHandle.nullDevice
+        try? next.run()
+        process = next
+    }
+
+    static func stop() {
+        // Bekçi SIGTERM'i yok sayar (toplu kapatmada uygulamayla birlikte gitmesin).
+        if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process = nil
+    }
+
+    /// `main.swift`: bağımsız değişken varsa bekçi olarak çalışır ve geri dönmez.
+    static func runIfRequested() {
+        let arguments = CommandLine.arguments
+        guard let at = arguments.firstIndex(of: "--dock-guard"), at + 1 < arguments.count, let pid = pid_t(arguments[at + 1]) else { return }
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGHUP, SIG_IGN)
+        let finish: @Sendable () -> Void = {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                MainActor.assumeIsolated {
+                    let id = Bundle.main.bundleIdentifier ?? "io.github.brkhsdmr.berth"
+                    if NSRunningApplication.runningApplications(withBundleIdentifier: id).allSatisfy({ $0.processIdentifier == getpid() }) {
+                        SystemDockHider.suspend()
+                    }
+                    exit(0)
+                }
+            }
+        }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler(handler: finish)
+        source.resume()
+        if kill(pid, 0) != 0 { finish() }
+        withExtendedLifetime(source) { RunLoop.main.run() }
+        exit(0)
     }
 }
 
@@ -389,16 +498,23 @@ enum SystemDockHider {
     /// Berth kapanırken: Dock eski otomatik gizleme durumuna döner (gizli değilse görünür).
     static func suspend() {
         guard isHiding, let set else { return }
-        set(UserDefaults.standard.bool(forKey: savedAutoHide))
+        let autoHide = UserDefaults.standard.bool(forKey: savedAutoHide)
+        set(autoHide)
+        // Dock zaten otomatik gizliydiyse uzun gecikmeyle hiç açılmazdı: gecikme de geri alınır.
+        if autoHide { writeSavedDelay(); restartDock() }
+    }
+
+    private static func writeSavedDelay() {
+        let before = UserDefaults.standard.double(forKey: savedDelay)
+        CFPreferencesSetAppValue(delayKey, before >= 0 ? before as CFNumber : nil, dock)
+        CFPreferencesAppSynchronize(dock)
     }
 
     /// Özellik kapatıldı: her şey eski haline.
     static func restore() {
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: savedAutoHide) != nil else { return }
-        let before = defaults.double(forKey: savedDelay)
-        CFPreferencesSetAppValue(delayKey, before >= 0 ? before as CFNumber : nil, dock)
-        CFPreferencesAppSynchronize(dock)
+        writeSavedDelay()
         let autoHide = defaults.bool(forKey: savedAutoHide)
         defaults.removeObject(forKey: savedAutoHide)
         defaults.removeObject(forKey: savedDelay)

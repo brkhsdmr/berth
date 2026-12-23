@@ -587,13 +587,16 @@ final class SettingsWindowController {
 
 /// Ayarların bölümleri: Sistem Ayarları'ndaki gibi solda renkli simgeleriyle.
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case opening, pinned, layouts, windows, trackpad, mouse, general, permissions
+    case opening, dock, sideBySide, pinned, layouts, windows, trackpad, mouse, power, general, permissions
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .opening: return tx("Açılış", "Opening")
+        case .dock: return tx("Dock ve ekranlar", "Dock & displays")
+        case .sideBySide: return tx("Yan yana pencereler", "Side-by-side windows")
+        case .power: return tx("Kapak ve uyku", "Lid & sleep")
         case .pinned: return tx("Sabit uygulamalar", "Pinned apps")
         case .layouts: return tx("Çalışma düzenleri", "Workspace layouts")
         case .windows: return tx("Windows bağlantısı", "Windows connection")
@@ -607,6 +610,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .opening: return "rectangle.3.group.fill"
+        case .dock: return "dock.rectangle"
+        case .sideBySide: return "rectangle.split.2x1.fill"
+        case .power: return "moon.fill"
         case .pinned: return "pin.fill"
         case .layouts: return "square.grid.3x2.fill"
         case .windows: return "pc"
@@ -620,6 +626,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .opening: return .blue
+        case .dock: return .cyan
+        case .sideBySide: return .red
+        case .power: return .mint
         case .pinned: return .orange
         case .layouts: return .purple
         case .windows: return .teal
@@ -669,6 +678,9 @@ private struct SettingsView: View {
     @ViewBuilder private var content: some View {
         switch page {
         case .opening: OpenTab(settings: settings)
+        case .dock: DockTab(settings: settings)
+        case .sideBySide: SideBySideTab(settings: settings)
+        case .power: PowerTab(settings: settings)
         case .pinned: ArrangementTab(store: store)
         case .layouts: LayoutsTab(layouts: layouts, actions: layoutActions)
         case .windows: WindowsTab(settings: settings)
@@ -764,31 +776,6 @@ private struct OpenTab: View {
                 Text(tx("Klavye", "Keyboard"))
             } footer: {
                 Text(tx("Aynı kısayol sahne açıkken kapatır. Menü çubuğu simgesine tıklamak da açar ya da kapatır.", "The same shortcut closes the scene when it's open. Clicking the menu bar icon also opens or closes it."))
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-
-            Section {
-                Toggle(tx("Kısayolla yan yana pencerelerin yerini değiştir", "Swap side-by-side windows with a shortcut"), isOn: $settings.swapShortcutEnabled)
-                ShortcutRecorderRow(display: settings.swapShortcut.display) { settings.setSwapShortcut($0) }
-                    .disabled(!settings.swapShortcutEnabled)
-                Picker(tx("Tek tuşla", "Single key"), selection: $settings.swapSoloKey) {
-                    ForEach(SoloModifierKey.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                Picker(tx("Yer değiştirirken", "When swapping"), selection: $settings.swapWholeRegion) {
-                    Text(tx("Bölgedeki tüm pencereler", "All windows in the area")).tag(true)
-                    Text(tx("Yalnız üstteki pencere", "Only the top window")).tag(false)
-                }
-                Picker(tx("Bölgede katman geçişi (tek tuş)", "Cycle layers in the area (single key)"), selection: $settings.cycleSoloKey) {
-                    ForEach(SoloModifierKey.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                Picker(tx("Geçişe dahil", "Cycle through"), selection: $settings.cycleSameAppOnly) {
-                    Text(tx("Bölgedeki tüm uygulamalar", "All apps in the area")).tag(false)
-                    Text(tx("Yalnız odaktaki uygulama", "Only the focused app")).tag(true)
-                }
-            } header: {
-                Text(tx("Yan yana pencereler", "Side-by-side windows"))
-            } footer: {
-                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Bölge, ekranın o yarısında üst üste duran pencerelerdir. Katman geçişi bölgedeki en alttaki pencereyi öne alır; tekrarlandıkça hepsi sırayla gelir. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Microsoft klavyede AltGr, Ctrl/⌘ eşlemesine göre sağ ⌃ olabilir. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The area is the windows stacked on that half of the screen. Cycling brings the bottom window of the area to the front; repeat to go through them all. The single key works when tapped on its own; typing characters with it doesn't trigger it. On a Microsoft keyboard AltGr may act as right ⌃, depending on your modifier mapping. Both are off while Windows App is in front, so the keys go to Windows."))
                     .font(.callout).foregroundStyle(.secondary)
             }
 
@@ -899,6 +886,168 @@ private struct OpenTab: View {
         if !settings.setShortcut(next) {
             shortcutMessage = tx("\(next.display) başka bir uygulamada kullanılıyor.", "\(next.display) is used by another app.")
         }
+    }
+}
+
+/// Berth'in Dock'u, ekran ayrımı ve macOS Dock'unun önizlemeleri.
+private struct DockTab: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(tx("Her ekranda Berth'in Dock'unu göster", "Show Berth's Dock on every display"), isOn: $settings.berthDockEnabled)
+                if settings.berthDockEnabled {
+                    Toggle(tx("macOS'un Dock'unu gizle", "Hide the macOS Dock"), isOn: $settings.berthDockHidesSystem)
+                    ForEach(NSScreen.screens, id: \.displayID) { screen in
+                        let key = ScreenDocks.key(for: screen)
+                        LabeledContent(screen.localizedName) {
+                            HStack(spacing: 10) {
+                                Picker("", selection: settings.berthDockEdge(key)) {
+                                    Text(tx("Altta", "Bottom")).tag("bottom")
+                                    Text(tx("Solda", "Left")).tag("left")
+                                    Text(tx("Sağda", "Right")).tag("right")
+                                }
+                                .labelsHidden()
+                                .frame(width: 110)
+                                .disabled(!settings.berthDockShown(key).wrappedValue)
+                                Toggle("", isOn: settings.berthDockShown(key)).labelsHidden()
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text(tx("Berth Dock'u", "Berth's Dock"))
+            } footer: {
+                Text(tx("Her ekran kendi Dock'unu alır: Dock'a sabitlediğiniz uygulamalar ana ekranda hep durur, öbür ekranlarda yalnızca o ekranda penceresi olan uygulamalar görünür; nokta o ekranda pencere olduğunu gösterir. Tıklayınca pencere yoksa uygulama açılır, bir pencere varsa öne gelir, birden çoksa önizleme açılır. Tam ekranda kenara gelince açılır. macOS'un Dock'u gizlenirken Dock bir kez yeniden başlar; Berth kapanınca geri gelir. Berth beklenmedik kapanırsa da Dock birkaç saniyede döner. Simgeler ilk açılışta macOS'un Dock'undan alınır; sürükleyerek sıralayın, Dock'un dışına bırakarak ya da sağ tıkla çıkarın.",
+                        "Each display gets its own Dock: apps you keep in the Dock always appear on the main display, while other displays list only apps that have a window there; the dot means there's a window on that display. Clicking opens the app if it has no window there, brings the window forward if there's one, or opens the previews if there are several. In full screen it opens at the edge. Hiding the macOS Dock restarts it once; it comes back when Berth quits. If Berth quits unexpectedly, the Dock is back within seconds. Icons are taken from the macOS Dock the first time; drag to reorder, and drop one outside the Dock or right-click to remove it."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(tx("Yalnızca bulunulan ekranın pencerelerini göster", "Show only the current display's windows"), isOn: $settings.sceneCurrentDisplayOnly)
+                Text(tx("Birden çok ekranda sahne, arama ve Dock önizlemesi imlecin olduğu ekrandaki pencereleri gösterir (o ekranın bütün masaüstleri ve tam ekranları).", "With several displays, the scene, search and Dock previews show the windows on the display the pointer is on (all of that display's desktops and full-screen spaces)."))
+                    .font(.callout).foregroundStyle(.secondary)
+            } header: {
+                Text(tx("Ekranlar", "Displays"))
+            }
+            Section("Dock") {
+                Toggle(tx("Dock simgesinin üstüne gelince pencereleri göster", "Show windows when hovering a Dock icon"), isOn: $settings.dockPreviewsEnabled)
+                Text(tx("Uygulamanın tüm masaüstlerindeki pencereleri simgenin yanında önizlenir.", "The app's windows on every desktop are previewed next to the icon."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Toggle(tx("Önizleme açıkken Dock gizlenmesin", "Keep the Dock visible while a preview is open"), isOn: $settings.keepDockOpenDuringPreview)
+                    .disabled(!settings.dockPreviewsEnabled)
+                Text(tx("Dock otomatik gizliyse önizlemeye geçince de açık kalır. Bunun için macOS'un otomatik gizleme ayarı önizleme süresince kapatılıp sonra geri açılır.", "If the Dock hides automatically, it stays visible while you move into the preview. To do this, macOS's auto-hide setting is turned off for the preview and turned back on afterwards."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Toggle(tx("Tam ekranda kenara değince Dock şeridini aç", "Show a Dock strip at the screen edge in full screen"), isOn: $settings.fullScreenDockEnabled)
+                    .disabled(!settings.dockPreviewsEnabled)
+                Text(tx("macOS tam ekranda Dock'u her zaman açmıyor. Şerit, Dock'un olduğu kenarda aynı uygulamaları gösterir.", "macOS doesn't always show the Dock in full screen. The strip shows the same apps on the Dock's edge."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Toggle(tx("Windows App tam ekrandayken Dock'u göster", "Show the Dock while Windows App is in full screen"), isOn: $settings.fullScreenDockInWindowsApp)
+                Text(tx("Kapalıyken Windows App tam ekrandayken ne Berth'ün şeridi ne macOS'un Dock'u açılır: imleç Dock'un kenarından bir nokta içeride tutulur, kenar Windows'ta kalır. Windows'ta görev çubuğu aynı kenarda ve otomatik gizliyse oradan açılmayabilir.", "When off, neither Berth's strip nor the macOS Dock opens while Windows App is in full screen: the pointer is kept a point away from the Dock's edge, so the edge stays with Windows. If the Windows taskbar hides automatically on the same edge, it may not open from there."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Toggle(tx("Windows App tam ekrandayken menü çubuğunu göster", "Show the menu bar while Windows App is in full screen"), isOn: $settings.fullScreenMenuBarInWindowsApp)
+                Text(tx("Kapalıyken imleç üst kenara değince macOS'un menü çubuğu ve Windows App'in başlığı inmez; imleç üst kenardan birkaç nokta aşağıda tutulur. Köşeler serbesttir, sıcak köşe çalışır. Menü çubuğuna ihtiyaç olursa Windows App'i tam ekrandan çıkarmak yeter.", "When off, the macOS menu bar and Windows App's title don't slide down when the pointer reaches the top edge; the pointer is kept a few points below it. Corners stay free, so hot corners still work. If you need the menu bar, take Windows App out of full screen."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Yan yana pencereler: yer değiştirme ve katman geçişi.
+private struct SideBySideTab: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(tx("Kısayolla yan yana pencerelerin yerini değiştir", "Swap side-by-side windows with a shortcut"), isOn: $settings.swapShortcutEnabled)
+                ShortcutRecorderRow(display: settings.swapShortcut.display) { settings.setSwapShortcut($0) }
+                    .disabled(!settings.swapShortcutEnabled)
+                Picker(tx("Tek tuşla", "Single key"), selection: $settings.swapSoloKey) {
+                    ForEach(SoloModifierKey.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker(tx("Yer değiştirirken", "When swapping"), selection: $settings.swapWholeRegion) {
+                    Text(tx("Bölgedeki tüm pencereler", "All windows in the area")).tag(true)
+                    Text(tx("Yalnız üstteki pencere", "Only the top window")).tag(false)
+                }
+                Picker(tx("Bölgede katman geçişi (tek tuş)", "Cycle layers in the area (single key)"), selection: $settings.cycleSoloKey) {
+                    ForEach(SoloModifierKey.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker(tx("Geçişe dahil", "Cycle through"), selection: $settings.cycleSameAppOnly) {
+                    Text(tx("Bölgedeki tüm uygulamalar", "All apps in the area")).tag(false)
+                    Text(tx("Yalnız odaktaki uygulama", "Only the focused app")).tag(true)
+                }
+            } header: {
+                Text(tx("Yan yana pencereler", "Side-by-side windows"))
+            } footer: {
+                Text(tx("Odaktaki pencere ile ekranın öbür yarısındaki pencere yer değiştirir; aradaki çizgiyi kaydırdıysanız oran korunur. Sola gelen pencere öne alınır. Menü çubuğundaki hızlı işlemlerden de yapılabilir. Microsoft klavyelerdeki emoji tuşu ⌃⌥⇧⌘Space gönderir: kısayol olarak kaydedilebilir. Bölge, ekranın o yarısında üst üste duran pencerelerdir. Katman geçişi bölgedeki en alttaki pencereyi öne alır; tekrarlandıkça hepsi sırayla gelir. Tek tuş, tek başına kısa basılıp bırakılınca çalışır; o tuşla karakter yazmak tetiklemez. Microsoft klavyede AltGr, Ctrl/⌘ eşlemesine göre sağ ⌃ olabilir. Windows App öndeyken ikisi de devre dışıdır, tuşlar Windows'a gider.", "The focused window and the window on the other half of the screen swap places; if you moved the divider, the split is kept. The window that lands on the left comes to the front. Also available from the quick actions in the menu bar. The emoji key on Microsoft keyboards sends ⌃⌥⇧⌘Space, so it can be recorded as the shortcut. The area is the windows stacked on that half of the screen. Cycling brings the bottom window of the area to the front; repeat to go through them all. The single key works when tapped on its own; typing characters with it doesn't trigger it. On a Microsoft keyboard AltGr may act as right ⌃, depending on your modifier mapping. Both are off while Windows App is in front, so the keys go to Windows."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Kapak kapalıyken uyku.
+private struct PowerTab: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(tx("Monitör bağlıyken kapak kapansa da uyuma", "Stay awake with the lid closed while a display is connected"), isOn: $settings.clamshellSleepEnabled)
+                if settings.clamshellSleepEnabled {
+                    Toggle(tx("Monitör bağlı değilken de uyuma", "Stay awake without a display too"), isOn: $settings.clamshellWithoutDisplay)
+                    if settings.clamshellWithoutDisplay {
+                        Picker(tx("Monitörsüz kapak kapalıyken", "Lid closed without a display"), selection: $settings.clamshellLidTimeout) {
+                            Text(tx("Hiç uyuma", "Never sleep")).tag(0)
+                            ForEach([5, 15, 30, 60, 120], id: \.self) { minutes in
+                                Text(tx("\(minutes) dk sonra uyu", "Sleep after \(minutes) min")).tag(minutes)
+                            }
+                        }
+                    }
+                    HStack {
+                        Text(tx("Uyku kapalıyken Apple menüsündeki Uyu çalışmaz; Berth menüsündeki “Şimdi uyut”u kullanın.", "While sleep is held off, Sleep in the Apple menu doesn't work; use “Sleep Now” in the Berth menu."))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(tx("Şimdi uyut", "Sleep Now")) { settings.onClamshellSleepNow?() }
+                    }
+                    switch settings.clamshellHelperState {
+                    case .enabled:
+                        Label(settings.clamshellHolding
+                              ? tx("Etkin: Mac uyumuyor.", "Active: the Mac stays awake.")
+                              : tx("Hazır: harici monitör bağlanınca etkinleşir.", "Ready: turns on when a display is connected."),
+                              systemImage: settings.clamshellHolding ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(settings.clamshellHolding ? .green : .secondary)
+                    case .requiresApproval, .notRegistered:
+                        HStack {
+                            Text(tx("Berth'ün uyku yardımcısına Giriş Öğeleri'nde izin verin (bir kez).", "Allow Berth's sleep helper in Login Items (once)."))
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button(tx("İzin ver", "Allow")) { settings.onClamshellApproval?() }
+                        }
+                    case .unavailable:
+                        Text(tx("Uyku yardımcısı bulunamadı; Berth'ü yeniden kurun.", "The sleep helper wasn't found; reinstall Berth."))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Text(tx("macOS kapak kapalı çalışmaya yalnızca şarj takılıyken izin veriyor; pildeyken kapak kapanınca Mac uyuyor, monitör kararıyor. Açıkken harici monitör bağlı olduğu sürece Mac uyumaz: kapak kapanınca dahili ekran söner, monitör çalışır. Monitör çıkarılınca, pil %10'un altına düşünce ya da Berth kapanınca uyku hemen geri gelir. Monitör bağlıyken Mac kendiliğinden ya da Apple menüsünden uyumaz; ekran yine kararır. “Monitör bağlı değilken de” açıksa Mac monitör olmadan da, kapak kapalıyken de uyumaz; çantada çalışmaya devam etmesini istemiyorsanız Berth menüsündeki “Şimdi uyut”u kullanın ya da kapak için bir süre seçin. Yönetici yetkisi gerektirdiği için küçük bir yardımcı kullanılır. Olaylar ~/Library/Logs/Berth/sleep.log dosyasına yazılır.",
+                        "macOS only lets a Mac run with the lid closed while it's charging; on battery, closing the lid puts it to sleep and the display goes dark. When this is on, the Mac doesn't sleep while a display is connected: closing the lid turns off the built-in screen and the display keeps working. Sleep comes back as soon as the display is unplugged, the battery drops below 10% or Berth quits. While a display is connected the Mac doesn't sleep on its own or from the Apple menu; the screen still turns off. With “without a display too” on, the Mac doesn't sleep without a display either, even with the lid closed; if you don't want it to keep running in a bag, use “Sleep Now” in the Berth menu or pick a time for the lid. It needs administrator rights, so a small helper does it. Events are written to ~/Library/Logs/Berth/sleep.log."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text(tx("Kapak ve uyku", "Lid and sleep"))
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 
@@ -1100,110 +1249,6 @@ private struct UsageTab: View {
                 Text(tx("Sabit olmayan uygulamalar sahnenin altında kendi hücreleri ve önizlemeleriyle listelenir. Kapalıyken yalnızca alt sıradaki çipler görünür.", "Apps you haven't pinned are listed below the scene with their own cells and previews. When off, only the row of chips at the bottom is shown."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle(tx("Yalnızca bulunulan ekranın pencerelerini göster", "Show only the current display's windows"), isOn: $settings.sceneCurrentDisplayOnly)
-                Text(tx("Birden çok ekranda sahne, arama ve Dock önizlemesi imlecin olduğu ekrandaki pencereleri gösterir (o ekranın bütün masaüstleri ve tam ekranları).", "With several displays, the scene, search and Dock previews show the windows on the display the pointer is on (all of that display's desktops and full-screen spaces)."))
-                    .font(.callout).foregroundStyle(.secondary)
-            } header: {
-                Text(tx("Ekranlar", "Displays"))
-            }
-            Section {
-                Toggle(tx("Her ekranda Berth'in Dock'unu göster", "Show Berth's Dock on every display"), isOn: $settings.berthDockEnabled)
-                if settings.berthDockEnabled {
-                    Toggle(tx("macOS'un Dock'unu gizle", "Hide the macOS Dock"), isOn: $settings.berthDockHidesSystem)
-                    ForEach(NSScreen.screens, id: \.displayID) { screen in
-                        let key = ScreenDocks.key(for: screen)
-                        LabeledContent(screen.localizedName) {
-                            HStack(spacing: 10) {
-                                Picker("", selection: settings.berthDockEdge(key)) {
-                                    Text(tx("Altta", "Bottom")).tag("bottom")
-                                    Text(tx("Solda", "Left")).tag("left")
-                                    Text(tx("Sağda", "Right")).tag("right")
-                                }
-                                .labelsHidden()
-                                .frame(width: 110)
-                                .disabled(!settings.berthDockShown(key).wrappedValue)
-                                Toggle("", isOn: settings.berthDockShown(key)).labelsHidden()
-                            }
-                        }
-                    }
-                }
-            } header: {
-                Text(tx("Berth Dock'u", "Berth's Dock"))
-            } footer: {
-                Text(tx("Her ekran kendi Dock'unu alır: Dock'a sabitlediğiniz uygulamalar ana ekranda hep durur, öbür ekranlarda yalnızca o ekranda penceresi olan uygulamalar görünür; nokta o ekranda pencere olduğunu gösterir. Tıklayınca pencere yoksa uygulama açılır, bir pencere varsa öne gelir, birden çoksa önizleme açılır. Tam ekranda kenara gelince açılır. macOS'un Dock'u gizlenirken Dock bir kez yeniden başlar; Berth kapanınca geri gelir. Sabitleme ve sıra macOS'un Dock'undan okunur. Büyütülen pencerenin kenarı Dock'un altında kalabilir.",
-                        "Each display gets its own Dock: apps you keep in the Dock always appear on the main display, while other displays list only apps that have a window there; the dot means there's a window on that display. Clicking opens the app if it has no window there, brings the window forward if there's one, or opens the previews if there are several. In full screen it opens at the edge. Hiding the macOS Dock restarts it once; it comes back when Berth quits. Pinned apps and their order come from the macOS Dock. A zoomed window's edge may sit under the Dock."))
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            Section("Dock") {
-                Toggle(tx("Dock simgesinin üstüne gelince pencereleri göster", "Show windows when hovering a Dock icon"), isOn: $settings.dockPreviewsEnabled)
-                Text(tx("Uygulamanın tüm masaüstlerindeki pencereleri simgenin yanında önizlenir.", "The app's windows on every desktop are previewed next to the icon."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Toggle(tx("Önizleme açıkken Dock gizlenmesin", "Keep the Dock visible while a preview is open"), isOn: $settings.keepDockOpenDuringPreview)
-                    .disabled(!settings.dockPreviewsEnabled)
-                Text(tx("Dock otomatik gizliyse önizlemeye geçince de açık kalır. Bunun için macOS'un otomatik gizleme ayarı önizleme süresince kapatılıp sonra geri açılır.", "If the Dock hides automatically, it stays visible while you move into the preview. To do this, macOS's auto-hide setting is turned off for the preview and turned back on afterwards."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Toggle(tx("Tam ekranda kenara değince Dock şeridini aç", "Show a Dock strip at the screen edge in full screen"), isOn: $settings.fullScreenDockEnabled)
-                    .disabled(!settings.dockPreviewsEnabled)
-                Text(tx("macOS tam ekranda Dock'u her zaman açmıyor. Şerit, Dock'un olduğu kenarda aynı uygulamaları gösterir.", "macOS doesn't always show the Dock in full screen. The strip shows the same apps on the Dock's edge."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Toggle(tx("Windows App tam ekrandayken Dock'u göster", "Show the Dock while Windows App is in full screen"), isOn: $settings.fullScreenDockInWindowsApp)
-                Text(tx("Kapalıyken Windows App tam ekrandayken ne Berth'ün şeridi ne macOS'un Dock'u açılır: imleç Dock'un kenarından bir nokta içeride tutulur, kenar Windows'ta kalır. Windows'ta görev çubuğu aynı kenarda ve otomatik gizliyse oradan açılmayabilir.", "When off, neither Berth's strip nor the macOS Dock opens while Windows App is in full screen: the pointer is kept a point away from the Dock's edge, so the edge stays with Windows. If the Windows taskbar hides automatically on the same edge, it may not open from there."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Toggle(tx("Windows App tam ekrandayken menü çubuğunu göster", "Show the menu bar while Windows App is in full screen"), isOn: $settings.fullScreenMenuBarInWindowsApp)
-                Text(tx("Kapalıyken imleç üst kenara değince macOS'un menü çubuğu ve Windows App'in başlığı inmez; imleç üst kenardan birkaç nokta aşağıda tutulur. Köşeler serbesttir, sıcak köşe çalışır. Menü çubuğuna ihtiyaç olursa Windows App'i tam ekrandan çıkarmak yeter.", "When off, the macOS menu bar and Windows App's title don't slide down when the pointer reaches the top edge; the pointer is kept a few points below it. Corners stay free, so hot corners still work. If you need the menu bar, take Windows App out of full screen."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle(tx("Monitör bağlıyken kapak kapansa da uyuma", "Stay awake with the lid closed while a display is connected"), isOn: $settings.clamshellSleepEnabled)
-                if settings.clamshellSleepEnabled {
-                    Toggle(tx("Monitör bağlı değilken de uyuma", "Stay awake without a display too"), isOn: $settings.clamshellWithoutDisplay)
-                    if settings.clamshellWithoutDisplay {
-                        Picker(tx("Monitörsüz kapak kapalıyken", "Lid closed without a display"), selection: $settings.clamshellLidTimeout) {
-                            Text(tx("Hiç uyuma", "Never sleep")).tag(0)
-                            ForEach([5, 15, 30, 60, 120], id: \.self) { minutes in
-                                Text(tx("\(minutes) dk sonra uyu", "Sleep after \(minutes) min")).tag(minutes)
-                            }
-                        }
-                    }
-                    HStack {
-                        Text(tx("Uyku kapalıyken Apple menüsündeki Uyu çalışmaz; Berth menüsündeki “Şimdi uyut”u kullanın.", "While sleep is held off, Sleep in the Apple menu doesn't work; use “Sleep Now” in the Berth menu."))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button(tx("Şimdi uyut", "Sleep Now")) { settings.onClamshellSleepNow?() }
-                    }
-                    switch settings.clamshellHelperState {
-                    case .enabled:
-                        Label(settings.clamshellHolding
-                              ? tx("Etkin: Mac uyumuyor.", "Active: the Mac stays awake.")
-                              : tx("Hazır: harici monitör bağlanınca etkinleşir.", "Ready: turns on when a display is connected."),
-                              systemImage: settings.clamshellHolding ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(settings.clamshellHolding ? .green : .secondary)
-                    case .requiresApproval, .notRegistered:
-                        HStack {
-                            Text(tx("Berth'ün uyku yardımcısına Giriş Öğeleri'nde izin verin (bir kez).", "Allow Berth's sleep helper in Login Items (once)."))
-                                .foregroundStyle(.orange)
-                            Spacer()
-                            Button(tx("İzin ver", "Allow")) { settings.onClamshellApproval?() }
-                        }
-                    case .unavailable:
-                        Text(tx("Uyku yardımcısı bulunamadı; Berth'ü yeniden kurun.", "The sleep helper wasn't found; reinstall Berth."))
-                            .foregroundStyle(.orange)
-                    }
-                }
-                Text(tx("macOS kapak kapalı çalışmaya yalnızca şarj takılıyken izin veriyor; pildeyken kapak kapanınca Mac uyuyor, monitör kararıyor. Açıkken harici monitör bağlı olduğu sürece Mac uyumaz: kapak kapanınca dahili ekran söner, monitör çalışır. Monitör çıkarılınca, pil %10'un altına düşünce ya da Berth kapanınca uyku hemen geri gelir. Monitör bağlıyken Mac kendiliğinden ya da Apple menüsünden uyumaz; ekran yine kararır. “Monitör bağlı değilken de” açıksa Mac monitör olmadan da, kapak kapalıyken de uyumaz; çantada çalışmaya devam etmesini istemiyorsanız Berth menüsündeki “Şimdi uyut”u kullanın ya da kapak için bir süre seçin. Yönetici yetkisi gerektirdiği için küçük bir yardımcı kullanılır. Olaylar ~/Library/Logs/Berth/sleep.log dosyasına yazılır.",
-                        "macOS only lets a Mac run with the lid closed while it's charging; on battery, closing the lid puts it to sleep and the display goes dark. When this is on, the Mac doesn't sleep while a display is connected: closing the lid turns off the built-in screen and the display keeps working. Sleep comes back as soon as the display is unplugged, the battery drops below 10% or Berth quits. While a display is connected the Mac doesn't sleep on its own or from the Apple menu; the screen still turns off. With “without a display too” on, the Mac doesn't sleep without a display either, even with the lid closed; if you don't want it to keep running in a bag, use “Sleep Now” in the Berth menu or pick a time for the lid. It needs administrator rights, so a small helper does it. Events are written to ~/Library/Logs/Berth/sleep.log."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } header: {
-                Text(tx("Kapak ve uyku", "Lid and sleep"))
             }
             Section(tx("Başlangıç", "Startup")) {
                 Toggle(tx("Oturum açıldığında başlat", "Open at login"), isOn: Binding(

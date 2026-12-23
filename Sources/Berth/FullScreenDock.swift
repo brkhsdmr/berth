@@ -21,6 +21,9 @@ final class FullScreenDockController {
     /// Berth'in ekran Dock'u açıkken: o ekranın kenarı (nil ise şerit o ekranda açılmaz) ve listesi.
     var edgeFor: ((NSScreen) -> DockEdge?)?
     var entriesFor: ((NSScreen) -> [DockWatcher.Entry])?
+    /// Berth Dock'undaki rozetler ve sağ tık menüsü şeritte de.
+    var badges: (() -> [String: String])?
+    var menuFor: ((DockWatcher.Entry, NSScreen) -> NSMenu?)?
     private var shownScreen: NSScreen?
     /// İmleç önizleme panelindeyse şerit açık kalır.
     var isMouseInPreview: (() -> Bool)?
@@ -65,6 +68,10 @@ final class FullScreenDockController {
         panel.contentView = background
 
         view.onHover = { [weak self] item in self?.onHover?(item) }
+        view.menuFor = { [weak self] entry in
+            guard let self, let screen = self.shownScreen else { return nil }
+            return self.menuFor?(entry, screen)
+        }
         view.onChoose = { [weak self] entry, frame in
             guard let self, let screen = self.shownScreen else { return }
             if self.onChoose?(entry, frame, screen) != true { self.hide() }
@@ -163,6 +170,8 @@ final class FullScreenDockController {
         view.configure(list, iconSize: iconSize, spacing: spacing, padding: padding, vertical: edge.isVertical,
                        scale: screen.backingScaleFactor, primaryHeight: NSScreen.screens.first?.frame.height ?? screen.frame.height)
 
+        view.setBadges(badges?() ?? [:])
+
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.setFrame(reduceMotion ? target : edge.hiddenFrame(from: target, screen: screen.frame), display: false)
         panel.alphaValue = reduceMotion ? 0 : 1
@@ -211,6 +220,16 @@ final class DockStripView: NSView {
     var onHover: ((DockWatcher.Item?) -> Void)?
     /// Tıklanan simge ve CGWindowList uzayındaki karesi.
     var onChoose: ((DockWatcher.Entry, CGRect) -> Void)?
+    /// Sağ tık menüsü; nil ise sağ tık bir şey yapmaz.
+    var menuFor: ((DockWatcher.Entry) -> NSMenu?)?
+    /// Sürüklenip bırakılan simge: yeni komşuları (nil: uç). Verilmezse sürükleme kapalı.
+    var onDrop: ((_ id: String, _ previous: String?, _ next: String?) -> Void)?
+    /// Dock'un dışına bırakıldı: sabitlemesi kalkar.
+    var onDropOutside: ((_ id: String) -> Void)?
+    private(set) var isDragging = false
+    private var pressPoint = CGPoint.zero
+    private var vertical = false
+    private let dropLine = CALayer()
 
     private struct Icon {
         var entry: DockWatcher.Entry
@@ -222,6 +241,9 @@ final class DockStripView: NSView {
     private var hovered: Int?
     private var pressed: Int?
     private var primaryHeight: CGFloat = 0
+    private var scale: CGFloat = 2
+    private var badgeLayers: [CALayer] = []
+    private var badges: [String: String] = [:]
     private var trackingArea: NSTrackingArea?
 
     override var isFlipped: Bool { true }
@@ -253,6 +275,8 @@ final class DockStripView: NSView {
     func configure(_ list: [DockWatcher.Entry], iconSize: CGFloat, spacing: CGFloat, padding: CGFloat, vertical: Bool, scale: CGFloat, primaryHeight: CGFloat) {
         clear()
         self.primaryHeight = primaryHeight
+        self.vertical = vertical
+        self.scale = scale
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -290,7 +314,44 @@ final class DockStripView: NSView {
             icons.append(Icon(entry: entry, frame: rect, layer: icon))
             cursor += iconSize + spacing
         }
+        drawBadges()
         CATransaction.commit()
+    }
+
+    /// Bildirim rozetleri; değişmediyse yeniden çizilmez.
+    func setBadges(_ next: [String: String]) {
+        guard next != badges, !isDragging else { return }
+        badges = next
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        drawBadges()
+        CATransaction.commit()
+    }
+
+    private func drawBadges() {
+        badgeLayers.forEach { $0.removeFromSuperlayer() }
+        badgeLayers = []
+        for icon in icons {
+            guard let id = icon.entry.bundleID, let text = badges[id] else { continue }
+            let height = max(13, icon.frame.height * 0.36)
+            let font = NSFont.systemFont(ofSize: height * 0.68, weight: .semibold)
+            let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.white])
+            let width = min(max(height, string.size().width + height * 0.6), icon.frame.width + 8)
+            let pill = CALayer()
+            pill.backgroundColor = NSColor.systemRed.cgColor
+            pill.cornerRadius = height / 2
+            pill.frame = CGRect(x: icon.frame.maxX - width + 4, y: icon.frame.minY - 4, width: width, height: height)
+            let label = CATextLayer()
+            label.contentsScale = scale
+            label.string = string
+            label.alignmentMode = .center
+            label.truncationMode = .end
+            let lineHeight = ceil(string.size().height)
+            label.frame = CGRect(x: 2, y: (height - lineHeight) / 2, width: width - 4, height: lineHeight)
+            pill.addSublayer(label)
+            layer?.addSublayer(pill)
+            badgeLayers.append(pill)
+        }
     }
 
     private func index(at point: CGPoint) -> Int? {
@@ -330,10 +391,77 @@ final class DockStripView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        pressed = index(at: convert(event.locationInWindow, from: nil))
+        pressPoint = convert(event.locationInWindow, from: nil)
+        pressed = index(at: pressPoint)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let index = index(at: convert(event.locationInWindow, from: nil)), let menu = menuFor?(icons[index].entry) else { return }
+        setHovered(nil)
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard onDrop != nil, let pressed, icons[pressed].entry.bundleID != nil else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if !isDragging {
+            guard hypot(point.x - pressPoint.x, point.y - pressPoint.y) > 6 else { return }
+            isDragging = true
+            setHovered(nil)
+            badgeLayers.forEach { $0.isHidden = true }
+            dropLine.backgroundColor = NSColor.controlAccentColor.cgColor
+            dropLine.cornerRadius = 1.5
+            layer?.addSublayer(dropLine)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let icon = icons[pressed]
+        icon.layer.zPosition = 1
+        icon.layer.opacity = isOutside(point) ? 0.35 : 0.8
+        icon.layer.frame = icon.frame.offsetBy(dx: vertical ? 0 : point.x - pressPoint.x, dy: vertical ? point.y - pressPoint.y : 0)
+        let slot = dropSlot(at: point)
+        let edge: CGFloat
+        if slot < icons.count { edge = (vertical ? icons[slot].frame.minY : icons[slot].frame.minX) - 4 }
+        else { edge = (vertical ? icons[icons.count - 1].frame.maxY : icons[icons.count - 1].frame.maxX) + 1 }
+        dropLine.isHidden = isOutside(point)
+        dropLine.frame = vertical
+            ? CGRect(x: icon.frame.minX, y: edge, width: icon.frame.width, height: 3)
+            : CGRect(x: edge, y: icon.frame.minY, width: 3, height: icon.frame.height)
+        CATransaction.commit()
+    }
+
+    /// Dock'tan belirgin biçimde uzağa sürüklendi.
+    private func isOutside(_ point: CGPoint) -> Bool { !bounds.insetBy(dx: -50, dy: -50).contains(point) }
+
+    /// Bırakılınca önüne gireceği simgenin sırası (`icons.count`: son).
+    private func dropSlot(at point: CGPoint) -> Int {
+        icons.firstIndex { (vertical ? $0.frame.midY : $0.frame.midX) > (vertical ? point.y : point.x) } ?? icons.count
+    }
+
+    private func finishDrag(at point: CGPoint) {
+        isDragging = false
+        dropLine.removeFromSuperlayer()
+        guard let pressed, let id = icons[pressed].entry.bundleID else { return }
+        // Yerine döner; sıra değiştiyse Dock yeniden kurulur.
+        icons[pressed].layer.frame = icons[pressed].frame
+        icons[pressed].layer.opacity = 1
+        icons[pressed].layer.zPosition = 0
+        badgeLayers.forEach { $0.isHidden = false }
+        if isOutside(point) {
+            onDropOutside?(id)
+            return
+        }
+        let slot = dropSlot(at: point)
+        guard slot != pressed, slot != pressed + 1 else { return }
+        onDrop?(id, slot > 0 ? icons[slot - 1].entry.bundleID : nil, slot < icons.count ? icons[slot].entry.bundleID : nil)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if isDragging {
+            finishDrag(at: convert(event.locationInWindow, from: nil))
+            pressed = nil
+            return
+        }
         let released = index(at: convert(event.locationInWindow, from: nil))
         defer { pressed = nil }
         guard let released, released == pressed, let frame = screenFrame(of: released) else { return }

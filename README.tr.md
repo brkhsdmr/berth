@@ -25,8 +25,12 @@ https://github.com/user-attachments/assets/bf3a8d2c-c039-401e-9e49-c861f7b6bb7f
 - **Açmanın birçok yolu.** Klavye kısayolu, sıcak köşe, menü çubuğu ya da tepsi simgesi, Mac trackpad'inde üç ya da dört parmakla kaydırma. Windows'ta üç parmak hareketini Berth kendisi tanır, Windows'un hareketini beklemez.
 - **Bir uygulamanın pencereleri (Windows).** Üç parmakla aşağı kaydırınca ya da Ctrl+Alt+Shift+↓ ile öndeki uygulamanın tüm pencereleri büyük bir ızgarada görünür; Mac'teki App Exposé gibi.
 - **Dock ve görev çubuğu önizlemeleri.** Bir simgenin üstüne gelince o uygulamanın tüm masaüstlerindeki pencereleri görünür.
+- **Her ekranda bir Dock (macOS, isteğe bağlı).** Her monitör, seçtiğin kenarda kendi Dock'unu alır ve orada penceresi olan uygulamaları gösterir. Bkz. [aşağısı](#her-ekranda-bir-dock).
+- **Her seferinde tek ekran (macOS).** Birden çok monitörde sahne, arama ve önizlemeler yalnızca çalıştığın ekranın pencerelerini gösterir; kapatınca hepsi görünür.
+- **Yan yana pencerelerin yerini değiştirme (macOS).** Tek tuş ekranın sol ve sağ yarısını, üst üste duran pencerelerle birlikte değiştirir; başka bir tuş bir taraftaki pencereler arasında gezer.
+- **Kapak kapalıyken çalışmaya devam (macOS, isteğe bağlı).** MacBook pildeyken, monitörlü ya da monitörsüz, kapağı kapalı uyanık kalır; işin bitince menü çubuğundan uyutursun.
 - **Mac ↔ Windows köprüsü.** Microsoft'un Windows App'i (Uzak Masaüstü) ile bir Windows bilgisayara bağlıyken Mac trackpad'inde yukarı kaydırmak o bilgisayardaki Berth'i açar, aşağı kaydırmak oradaki öndeki uygulamanın pencerelerini gösterir. Bir Mac'e birden çok bilgisayar bağlanabilir.
-- **Farede hız ve ivme ayrı (macOS, isteğe bağlı).** macOS bir farenin hızını ivme eğrisine bağlar. Berth her harici farede ikisini ayrı ayarlayabilir, Windows'taki "İşaretçi hassasiyetini artır" hissine yakın: hız kısa hareketi, ivme uzun hareketi belirler. macOS'un kendi ayarlarını yok sayan Bluetooth LE farelerde de çalışır.
+- **İvmesiz fare (macOS, isteğe bağlı).** macOS bir farenin hızını ivme eğrisine bağlar. Berth eğriyi kapatır, her harici fareye 1–20 arası tek bir hız verir; elin aynı hareketi hep aynı mesafeye gider. macOS'un kendi ayarlarını yok sayan Bluetooth LE farelerde de çalışır.
 - **Trackpad hareketleri tek tabloda (macOS).** Üç ve dört parmakla yukarı ve aşağı kaydırmanın ne yapacağını seçersin: Berth sahnesi, Mission Control, App Exposé ya da hiçbir şey. macOS'un kendi ayarı da buna göre güncellenir, Sistem Ayarları'nın gösteremediği birleşimler dahil.
 - **Windows'a yakın niteleme tuşları (macOS).** Dahili klavye için tek düğme (Kontrol → Dünya, Komut → Kontrol, Dünya → Komut), her Windows klavyesi için bir düğme (Ctrl → ⌘, Windows → ⌥, Alt → ⌃); macOS'un kendi Niteleme Tuşları ayarına yazılır. İstersen Windows App öndeyken kalkar, uzak bilgisayarda Ctrl yine Ctrl olur.
 - **Kenar geçişi (macOS, isteğe bağlı).** İmleci ekranın sol ya da sağ kenarına dayayınca bir masaüstü o yana geçilir; istersen yalnızca seçtiğin niteleme tuşu basılıyken.
@@ -50,6 +54,17 @@ Dock'taki bir simgenin üstüne gelince o uygulamanın tüm masaüstlerindeki ve
 <td align="center">Masaüstünde</td>
 <td align="center">Tam ekran bir uygulamada</td>
 </tr></table>
+
+### Her ekranda bir Dock
+
+macOS'ta tek bir Dock var; ekranlar arasında dolaşıyor ve başka bir ekrana komşu kenarda duramıyor. Berth onun yerine her monitöre kendi Dock'unu çizebilir:
+
+- **Sabitler ana ekranda, açık pencereler her yerde.** Öbür ekranlar yalnızca orada penceresi olan uygulamaları listeler; nokta, bu ekranda pencere olduğunu gösterir.
+- **Tıklama o ekranda kalır.** O ekrandaki pencereyi öne alır, uygulamanın öbür pencerelerine dokunmaz; pencere yoksa orada yeni bir tane açar.
+- **Pencereler üstünde biter.** Büyütülen ve yaslanan pencereler kısaltılır, Dock'un arkasında bir şey kalmaz.
+- **Alıştığın öbür şeyler:** üzerine gelince önizleme, bildirim rozetleri, uygulamanın pencerelerini listeleyen sağ tık menüsü, sürükleyerek sıralama, simgeyi dışarı bırakarak çıkarma.
+
+Açıkken macOS'un Dock'u gizlenir; Berth'ten çıkınca, Berth çökerse de birkaç saniye içinde geri gelir. Ayarlar > Dock ve ekranlar'dan açılır.
 
 <details>
 <summary>Daha fazla görüntü: ayarlar</summary>
@@ -97,7 +112,7 @@ Günün Microsoft'un Windows App'inde (Uzak Masaüstü) geçiyorsa Mac çoğu za
 
 macOS, Apple'ın kendi trackpad'i ve klavyelerine göre ayarlı. Birçok başka fare ve klavye kutudan çıktığı haliyle yavaş ya da tuhaf hissettirir; macOS'un bazı ayarları Bluetooth LE aygıtlara hiç ulaşmaz. Berth boşlukları doldurur:
 
-- **Her farede hız ve ivme**, ayrı ayrı, farenin Windows'taki hissine yakın. Bluetooth LE fareler (Logitech M240 ve Pebble M350s ile denendi) macOS'un kendi hız ve ivme ayarlarını yok sayar; bunlarda ivmeyi Berth kendisi hesaplar.
+- **Her fareye tek bir hız, ivme yok.** Windows'taki gibi 1–20 arası bir kaydırıcı. macOS bu değeri fare yeniden bağlanınca ve uyanınca sıfırlar; Berth bir saniye içinde geri yazar.
 - **Yetişen bir tekerlek.** Her çentik Windows'taki gibi sabit bir mesafeyi kısa ve yumuşak bir kaymayla kaydırır; hızlı çevirince dört kata kadar uzağa gider, tekerleği tekrar tekrar çevirmen gerekmez. Trackpad ve Magic Mouse değişmez.
 - **fn'siz medya tuşları** desteklenen klavyelerde (şimdilik Microsoft Designer Compact Keyboard): Mac'te ses ve oynat/duraklat doğrudan çalışır, Windows App'te F tuşları F tuşu kalır (örneğin SQL Server Management Studio'da F5).
 - **Windows klavyesine Mac dizilimi.** macOS'un kendi Niteleme Tuşları ayarına yazılır ve Bluetooth LE klavyelere de uygulanır (Microsoft Designer Compact Keyboard ile denendi); macOS bu ayarı onlarda ancak klavye yeniden bağlanınca alıyor.

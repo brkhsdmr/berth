@@ -437,9 +437,11 @@ enum WindowActivator {
         let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
         guard let getPointer = dlsym(anywhere, "GetProcessForPID"),
               let frontPointer = dlsym(skyLight, "_SLPSSetFrontProcessWithOptions"),
-              let postPointer = dlsym(skyLight, "SLPSPostEventRecordTo"),
-              let element = windowElements(pid: pid)[windowID]
+              let postPointer = dlsym(skyLight, "SLPSPostEventRecordTo")
         else { return false }
+        // Tam ekran pencereyi bazı uygulamalar AX listesinde vermiyor; o zaman yükseltme atlanır.
+        let element = windowElements(pid: pid)[windowID]
+        if element == nil, isOnActiveSpace(windowID) == false { return false }
         var psn = ProcessSerialNumber()
         guard unsafeBitCast(getPointer, to: GetProcess.self)(pid, &psn) == noErr else { return false }
         // 0x200: kullanıcı eylemi; yalnızca bu pencere öne gelir.
@@ -454,7 +456,7 @@ enum WindowActivator {
         _ = post(&psn, &bytes)
         bytes[0x08] = 0x02
         _ = post(&psn, &bytes)
-        _ = performAction(element, kAXRaiseAction)
+        if let element { _ = performAction(element, kAXRaiseAction) }
         return true
     }
 
@@ -464,24 +466,55 @@ enum WindowActivator {
         return setAttribute(element, kAXMinimizedAttribute, false as CFTypeRef) == .success
     }
 
-    /// Uygulamada yeni pencere açar: menü çubuğunda ⌘N kısayollu öğeye basar (dile bağlı değil).
-    /// Öğe bulunamazsa false.
-    static func openNewWindow(pid: pid_t) -> Bool {
+    /// Uygulamanın menüsünde yeni pencere açan öğe (`NewWindowItem`); yoksa nil.
+    private static func newWindowItem(pid: pid_t, bundleID: String?) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         var bar: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar else { return false }
-        func find(_ element: AXUIElement, depth: Int) -> AXUIElement? {
+        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar else { return nil }
+        var elements: [AXUIElement] = []
+        var items: [NewWindowItem.Item] = []
+        func collect(_ element: AXUIElement, depth: Int) {
             for child in children(of: element) {
-                var char: CFTypeRef?, modifiers: CFTypeRef?
+                var char: CFTypeRef?, modifiers: CFTypeRef?, title: CFTypeRef?
                 AXUIElementCopyAttributeValue(child, kAXMenuItemCmdCharAttribute as CFString, &char)
-                AXUIElementCopyAttributeValue(child, kAXMenuItemCmdModifiersAttribute as CFString, &modifiers)
-                if (char as? String)?.uppercased() == "N", (modifiers as? NSNumber)?.intValue ?? 0 == 0 { return child }
-                if depth < 3, let found = find(child, depth: depth + 1) { return found }
+                if let key = char as? String, key.uppercased() == "N" {
+                    AXUIElementCopyAttributeValue(child, kAXMenuItemCmdModifiersAttribute as CFString, &modifiers)
+                    AXUIElementCopyAttributeValue(child, kAXTitleAttribute as CFString, &title)
+                    elements.append(child)
+                    items.append(.init(title: title as? String ?? "", key: key, modifiers: (modifiers as? NSNumber)?.intValue ?? 0))
+                }
+                if depth < 3 { collect(child, depth: depth + 1) }
             }
-            return nil
         }
-        guard let item = find(bar as! AXUIElement, depth: 0) else { return false }
+        // İlk menü Apple menüsü; "yeni pencere" uygulama ve Dosya menülerinde olur, gerisi taranmaz.
+        let menus = children(of: bar as! AXUIElement)
+        for menu in menus.dropFirst().prefix(3) { collect(menu, depth: 0) }
+        return NewWindowItem.choose(from: items, bundleID: bundleID).map { elements[$0] }
+    }
+
+    static func canOpenNewWindow(pid: pid_t, bundleID: String?) -> Bool { newWindowItem(pid: pid, bundleID: bundleID) != nil }
+
+    /// Uygulamada yeni pencere açar; öyle bir menü öğesi yoksa false.
+    static func openNewWindow(pid: pid_t, bundleID: String?) -> Bool {
+        guard let item = newWindowItem(pid: pid, bundleID: bundleID) else { return false }
         return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    /// Başka masaüstündeki (ya da tam ekrandaki) pencereye gider: imlecin olduğu ekranda o alana kayar,
+    /// varınca yalnızca o pencereyi öne alır. Alan bilinmiyorsa false.
+    static func slideAndFocus(pid: pid_t, windowID: CGWindowID, fallback: @escaping @MainActor () -> Void) -> Bool {
+        guard let offset = SkyLight.spaceOffset(toWindow: windowID), offset != 0 else { return false }
+        SpaceSwitcher.move(by: offset)
+        Task { @MainActor in
+            for _ in 0..<(12 + abs(offset) * 8) {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if SkyLight.isWindowOnCurrentSpace(windowID) == true { break }
+            }
+            // Kayma bitmeden öne almak etkisiz kalıyor.
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if !focusOnly(pid: pid, windowID: windowID) { fallback() }
+        }
+        return true
     }
 
     /// Uygulamanın odaktaki penceresi `display` üzerinde değilse oraya taşır (CG koordinatları):

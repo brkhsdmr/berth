@@ -16,6 +16,7 @@ private func migrateFromWorkspaceNavigator() {
     if defaults.object(forKey: "language") == nil { defaults.set(L10n.Language.turkish.rawValue, forKey: "language") }
 }
 
+DockGuard.runIfRequested() // Bekçi kopyasıysa buradan geri dönmez.
 migrateFromWorkspaceNavigator()
 L10n.english = L10n.resolve(L10n.Language(rawValue: UserDefaults.standard.integer(forKey: "language")) ?? .automatic)
 

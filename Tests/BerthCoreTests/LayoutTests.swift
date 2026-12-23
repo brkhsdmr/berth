@@ -1059,3 +1059,42 @@ final class MouseStepTests: XCTestCase {
         XCTAssertEqual(MouseProfile(dictionary: [:]).windowsStep, 20)
     }
 }
+
+final class DockRulesTests: XCTestCase {
+    func testDropReordersPinsAndUnpins() {
+        var pins = DockPins(["finder", "chrome", "code", "chrome"])
+        XCTAssertEqual(pins.ids, ["finder", "chrome", "code"])
+        pins.drop("code", previous: "finder", next: "chrome")
+        XCTAssertEqual(pins.ids, ["finder", "code", "chrome"])
+        pins.drop("mail", previous: "code", next: "chrome")      // sabit değildi: sabitlenir
+        XCTAssertEqual(pins.ids, ["finder", "code", "mail", "chrome"])
+        pins.drop("notes", previous: "chrome", next: "music")    // son sabitin hemen ardı
+        XCTAssertEqual(pins.ids, ["finder", "code", "mail", "chrome", "notes"])
+        pins.drop("tv", previous: "music", next: nil)            // sabit olmayanların arası
+        XCTAssertFalse(pins.contains("tv"))
+        pins.drop("code", previous: "music", next: nil)          // sabit, sona gider
+        XCTAssertEqual(pins.ids.last, "code")
+        pins.unpin("mail")
+        XCTAssertFalse(pins.contains("mail"))
+    }
+
+    func testArrange() {
+        let pins = DockPins(["finder", "chrome", "code"])
+        let main = pins.arrange(present: ["chrome", "mail", "tv"], others: ["tv", "mail"], showsAllPins: true)
+        XCTAssertEqual(main.pinned, ["finder", "chrome", "code"])
+        XCTAssertEqual(main.rest, ["tv", "mail"])
+        let second = pins.arrange(present: ["code"], others: [], showsAllPins: false)
+        XCTAssertEqual(second.pinned, ["code"])
+        XCTAssertTrue(second.rest.isEmpty)
+    }
+
+    func testNewWindowItem() {
+        typealias I = NewWindowItem.Item
+        XCTAssertEqual(NewWindowItem.choose(from: [I(title: "Yeni Sekme", key: "T", modifiers: 0), I(title: "Yeni Pencere", key: "N", modifiers: 0),
+                                                   I(title: "Yeni Gizli Pencere", key: "N", modifiers: 1)], bundleID: "com.google.Chrome"), 1)
+        XCTAssertEqual(NewWindowItem.choose(from: [I(title: "New Text File", key: "N", modifiers: 0), I(title: "New Window", key: "N", modifiers: 1)],
+                                            bundleID: "com.microsoft.VSCode"), 1)
+        XCTAssertNil(NewWindowItem.choose(from: [I(title: "New Repository…", key: "N", modifiers: 0)], bundleID: "com.github.GitHubClient"))
+        XCTAssertEqual(NewWindowItem.choose(from: [I(title: "New Workbook", key: "N", modifiers: 0)], bundleID: "com.microsoft.Excel"), 0)
+    }
+}

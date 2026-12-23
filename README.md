@@ -25,8 +25,12 @@ https://github.com/user-attachments/assets/bf3a8d2c-c039-401e-9e49-c861f7b6bb7f
 - **Many ways to open.** Keyboard shortcut, a hot corner, the menu bar or tray icon, or a three- or four-finger swipe on a Mac trackpad. On Windows, Berth recognizes three-finger touchpad swipes itself, without waiting for Windows' own gestures.
 - **One app's windows (Windows).** Swipe down with three fingers, or press Ctrl+Alt+Shift+↓, to see every window of the app in front in a large grid, like App Exposé on the Mac.
 - **Dock and taskbar previews.** Hover an icon to see that app's windows on every desktop.
+- **A Dock on every display (macOS, optional).** Each monitor gets its own Dock on the edge you choose, showing the apps with windows there. See [below](#a-dock-on-every-display).
+- **One display at a time (macOS).** With several monitors, the scene, search and previews show only the windows on the display you're working on; turn it off to see them all.
+- **Swap side-by-side windows (macOS).** One key swaps the left and right halves of the screen, stacked windows included; another cycles through the windows on one side.
+- **Lid closed, still running (macOS, optional).** Keep a MacBook awake on battery with the lid closed, with or without a monitor, and put it to sleep from the menu bar when you're done.
 - **Mac ↔ Windows bridge.** When you're connected to a Windows PC with Microsoft's Windows App (Remote Desktop), swiping up on the Mac trackpad opens Berth on that PC instead, and swiping down shows the windows of the app in front there. Several PCs can connect to one Mac.
-- **Mouse speed and acceleration, separately (macOS, optional).** macOS ties a mouse's speed to its acceleration curve. Berth can set them apart for each external mouse, closer to Windows' "Enhance pointer precision": speed for short moves, acceleration for long ones. Works with Bluetooth LE mice too, which ignore macOS's own settings.
+- **A mouse without acceleration (macOS, optional).** macOS ties a mouse's speed to an acceleration curve. Berth turns the curve off and gives each external mouse a plain 1–20 speed, so the same hand movement always covers the same distance. Works with Bluetooth LE mice too, which ignore macOS's own settings.
 - **Trackpad gestures in one table (macOS).** Choose what three- and four-finger swipes up and down do: the Berth scene, Mission Control, App Exposé or nothing. macOS's own setting is updated to match, including combinations System Settings can't show.
 - **Windows-like modifier keys (macOS).** One switch for the built-in keyboard (Control → Globe, Command → Control, Globe → Command) and one per Windows keyboard (Ctrl → ⌘, Windows → ⌥, Alt → ⌃), written to macOS's own Modifier Keys setting. Optionally lifted while Windows App is in front, so Ctrl stays Ctrl on the remote PC.
 - **Edge switching (macOS, optional).** Push the pointer against the left or right edge of the screen to move one desktop over, optionally only while holding a modifier key you choose.
@@ -50,6 +54,17 @@ Hover a Dock icon to see that app's windows on every desktop and full-screen spa
 <td align="center">On the desktop</td>
 <td align="center">Inside a full-screen app</td>
 </tr></table>
+
+### A Dock on every display
+
+macOS has one Dock, it moves between displays, and it can't sit on an edge that touches another display. Berth can draw its own instead, one per monitor:
+
+- **Pinned apps on the main display, open windows everywhere.** Other displays list only the apps that have a window there; the dot means there's one on this display.
+- **Clicking stays on that display.** It brings forward that display's window and leaves the app's other windows alone; if there isn't one, it opens a new window there.
+- **Windows stop above it.** Zoomed and snapped windows are shortened so nothing hides behind the Dock.
+- **The rest of what you expect:** hover previews, notification badges, a right-click menu with the app's windows, drag to reorder, and drop an icon outside to remove it.
+
+The macOS Dock is hidden while this is on and comes back when you quit Berth, or within seconds if Berth ever crashes. Turn it on in Settings > Dock & displays.
 
 <details>
 <summary>More screenshots: settings</summary>
@@ -97,7 +112,7 @@ If you spend your day in Microsoft's Windows App (Remote Desktop), the Mac tends
 
 macOS is tuned for Apple's own trackpad and keyboards. Many other mice and keyboards feel slow or wrong out of the box, and several macOS settings don't reach Bluetooth LE devices at all. Berth fills the gaps:
 
-- **Speed and acceleration for each mouse**, set separately, closer to how a mouse feels on Windows. Bluetooth LE mice (tested with Logitech M240 and Pebble M350s) ignore macOS's own speed and acceleration settings; for them Berth works out the acceleration itself.
+- **One speed for each mouse, no acceleration.** A 1–20 slider like the one on Windows. macOS resets the value when a mouse reconnects or the Mac wakes; Berth puts it back within a second.
 - **A wheel that keeps up.** Each notch scrolls a fixed distance with a short smooth glide, like on Windows, and a fast spin goes up to four times further, so you don't have to spin it again and again. The trackpad and Magic Mouse are unchanged.
 - **Media keys without fn** on supported keyboards (Microsoft Designer Compact Keyboard for now): volume and play/pause work straight away on the Mac, while in Windows App the F keys stay F keys (F5 in SQL Server Management Studio, for example).
 - **Windows keyboards with a Mac layout**, written to macOS's own Modifier Keys setting and applied to Bluetooth LE keyboards as well (tested with Microsoft Designer Compact Keyboard), where macOS only picks the setting up when the keyboard reconnects.

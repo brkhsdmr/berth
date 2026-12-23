@@ -96,6 +96,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         DockAutoHide.release()
+        DockGuard.stop()
         SystemDockHider.suspend()
         mouseTuner.shutdown()
         remoteKeyboard.shutdown()
@@ -184,6 +185,9 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
             Task { @MainActor in try? await WindowActivator.place(element, to: target) }
         }
         screenDocks.onChoose = { [weak self] entry, frame, screen in _ = self?.dockIconClicked(entry, frame: frame, screen: screen) }
+        screenDocks.badges = { [weak self] in self?.dockWatcher.badges() ?? [:] }
+        screenDocks.menuFor = { [weak self] entry, screen in self?.dockMenu(for: entry, screen: screen) }
+        BerthPins.onChange = { [weak self] in self?.screenDocks.refreshSoon() }
         settings.onBerthDockChange = { [weak self] in self?.configureBerthDock() }
         configureBerthDock()
         settings.onWindowsAppEdgesChange = { [weak self] in self?.configureEdgeGuard() }
@@ -579,8 +583,17 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         SceneSource.currentDisplayOnly = settings.sceneCurrentDisplayOnly
         let on = settings.berthDockEnabled
         if on { dockWatcher.start() } else if !settings.dockPreviewsEnabled { dockWatcher.stop() }
-        if on, settings.berthDockHidesSystem { SystemDockHider.hide() } else { SystemDockHider.restore() }
+        BerthPins.enabled = on
+        if on, settings.berthDockHidesSystem {
+            SystemDockHider.hide()
+            DockGuard.start()
+        } else {
+            DockGuard.stop()
+            SystemDockHider.restore()
+        }
         fullScreenDock.edgeFor = on ? { [weak self] screen in self?.screenDocks.edge(for: screen) } : nil
+        fullScreenDock.badges = on ? { [weak self] in self?.dockWatcher.badges() ?? [:] } : nil
+        fullScreenDock.menuFor = on ? { [weak self] entry, screen in self?.dockMenu(for: entry, screen: screen) } : nil
         fullScreenDock.entriesFor = on ? { [weak self] screen in self?.screenDocks.entries(for: screen) ?? [] } : nil
         if on || settings.fullScreenDockEnabled { fullScreenDock.start() } else { fullScreenDock.stop() }
         screenDocks.configure(enabled: on, configs: settings.berthDockConfigs)
@@ -598,33 +611,97 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         screenDocks.refreshSoon()
         if let window = windows.first {
             // Yalnızca bu ekrandaki pencere öne gelsin; olmuyorsa (başka masaüstü, küçültülmüş) olağan yol.
-            if window.state == .minimized, WindowActivator.unminimize(pid: window.pid, windowID: window.id) {
-                // Geri açılma canlandırması bitince yalnızca o pencere öne alınır.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                    if !WindowActivator.focusOnly(pid: window.pid, windowID: window.id) { self?.activate(window) }
-                }
-                return false
-            }
-            let direct = window.state == .visible && WindowActivator.focusOnly(pid: window.pid, windowID: window.id)
-            if !direct { activate(window) }
+            focusWindow(window)
             return false
         }
+        openWindow(of: entry, on: screen)
+        return false
+    }
+
+    /// Yalnızca verilen pencereyi öne alır (uygulamanın öbür ekrandaki pencereleri yerinde kalır):
+    /// küçültülmüşse geri açar, başka masaüstündeyse oraya kayar; olmuyorsa olağan yol.
+    private func focusWindow(_ window: SceneWindow) {
+        switch window.state {
+        case .minimized where WindowActivator.unminimize(pid: window.pid, windowID: window.id):
+            // Geri açılma canlandırması bitince öne alınır.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                if !WindowActivator.focusOnly(pid: window.pid, windowID: window.id) { self?.activate(window) }
+            }
+        case .visible where WindowActivator.focusOnly(pid: window.pid, windowID: window.id):
+            break
+        case .otherSpace, .fullScreen:
+            let slid = WindowActivator.slideAndFocus(pid: window.pid, windowID: window.id) { [weak self] in self?.activate(window) }
+            if !slid { activate(window) }
+        default:
+            activate(window)
+        }
+    }
+
+    /// Berth Dock'unda simgenin sağ tık menüsü.
+    private func dockMenu(for entry: DockWatcher.Entry, screen: NSScreen) -> NSMenu? {
+        guard let id = entry.bundleID else { return nil }
+        dockPreview.hide()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let app = SceneSource.snapshot(for: screen, pinned: []).app(id)
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first
+        for window in (app?.windows ?? []).prefix(12) {
+            let name = window.displayName(appName: entry.title, windowCount: app?.windows.count ?? 1)
+            let short = name.count > 60 ? String(name.prefix(59)) + "…" : name
+            menu.addItem(BlockMenuItem(short, symbol: window.state == .minimized ? "minus.rectangle" : "macwindow") { [weak self] in self?.focusWindow(window) })
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        if let running {
+            if WindowActivator.canOpenNewWindow(pid: running.processIdentifier, bundleID: id) {
+                menu.addItem(BlockMenuItem(tx("Yeni pencere", "New Window"), symbol: "plus.rectangle") { [weak self] in self?.openWindow(of: entry, on: screen) })
+            }
+        } else {
+            menu.addItem(BlockMenuItem(tx("Aç", "Open"), symbol: "arrow.up.forward.app") { [weak self] in self?.openWindow(of: entry, on: screen) })
+        }
+        if id != "com.apple.finder" {
+            let pinned = BerthPins.current.contains(id)
+            menu.addItem(BlockMenuItem(pinned ? tx("Dock'tan çıkar", "Remove from Dock") : tx("Dock'ta tut", "Keep in Dock"),
+                                       symbol: pinned ? "pin.slash" : "pin") {
+                BerthPins.update { pinned ? $0.unpin(id) : $0.pin(id) }
+            })
+        }
+        if let url = entry.url {
+            menu.addItem(BlockMenuItem(tx("Finder'da göster", "Show in Finder"), symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+        }
+        if let running {
+            menu.addItem(.separator())
+            menu.addItem(BlockMenuItem(running.isHidden ? tx("Göster", "Show") : tx("Gizle", "Hide"), symbol: running.isHidden ? "eye" : "eye.slash") {
+                if running.isHidden { running.unhide() } else { running.hide() }
+            })
+            if id != "com.apple.finder" {
+                menu.addItem(BlockMenuItem(tx("Çık", "Quit"), symbol: "power") { running.terminate() })
+            }
+        }
+        return menu
+    }
+
+    /// Verilen ekranda yeni pencere: çalışan uygulamada menüden, kapalıysa uygulama açılarak.
+    private func openWindow(of entry: DockWatcher.Entry, on screen: NSScreen) {
         let area = Self.cgVisibleFrame(screen)
         let running = entry.bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
         if let running {
+            // Yeni pencere açamayan uygulamada (ör. WhatsApp) var olan penceresi öne gelir.
+            guard WindowActivator.canOpenNewWindow(pid: running.processIdentifier, bundleID: entry.bundleID) else {
+                launchOrActivate(entry)
+                return
+            }
             // Var olan pencere (başka ekrandaki) taşınmasın: yalnızca bundan sonra açılan alınır.
             let existing = Set(WindowActivator.windowElements(pid: running.processIdentifier).keys)
             running.activate()
             // Etkinleşme biraz sürer; menü ondan sonra basılır.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                if !WindowActivator.openNewWindow(pid: running.processIdentifier) { self?.launchOrActivate(entry) }
+                if !WindowActivator.openNewWindow(pid: running.processIdentifier, bundleID: entry.bundleID) { self?.launchOrActivate(entry) }
                 self?.bringNewWindow(of: entry, to: area, excluding: existing, attempts: 12)
             }
         } else {
             launchOrActivate(entry)
             bringNewWindow(of: entry, to: area, excluding: [], attempts: 40)
         }
-        return false
     }
 
     /// Yeni açılan pencere hazır olunca (0,25 sn arayla denenir) istenen ekrana alınır.
@@ -1501,4 +1578,21 @@ extension AppController {
         close(animated: false)
         settingsWindow.show()
     }
+}
+
+/// Kapanışla çalışan menü öğesi.
+final class BlockMenuItem: NSMenuItem {
+    private let block: () -> Void
+
+    init(_ title: String, symbol: String, block: @escaping () -> Void) {
+        self.block = block
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) kullanılmıyor") }
+
+    @objc private func run() { block() }
 }
