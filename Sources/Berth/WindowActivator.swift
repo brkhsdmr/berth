@@ -500,6 +500,24 @@ enum WindowActivator {
         return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
     }
 
+    /// Uygulamanın kendi Dock menüsü öğesi (`NewWindowItem.isDockExtra`): uygulamadaki adı ve öğenin kendisi.
+    static func dockExtra(pid: pid_t, bundleID: String) -> (title: String, element: AXUIElement)? {
+        guard NewWindowItem.hasDockExtra(bundleID: bundleID) else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(app, 0.3)
+        guard let bar = copyAttribute(app, kAXMenuBarAttribute) else { return nil }
+        // Menü çubuğu > menü > öğe; alt menülere inilmez.
+        for item in children(of: bar as! AXUIElement).dropFirst().flatMap(children(of:)).flatMap(children(of:)) {
+            guard let key = copyAttribute(item, kAXMenuItemCmdCharAttribute) as? String else { continue }
+            let title = copyAttribute(item, kAXTitleAttribute) as? String ?? ""
+            let modifiers = (copyAttribute(item, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue ?? 0
+            if !title.isEmpty, NewWindowItem.isDockExtra(.init(title: title, key: key, modifiers: modifiers), bundleID: bundleID) { return (title, item) }
+        }
+        return nil
+    }
+
+    static func press(_ element: AXUIElement) { _ = AXUIElementPerformAction(element, kAXPressAction as CFString) }
+
     /// Başka masaüstündeki (ya da tam ekrandaki) pencereye gider: imlecin olduğu ekranda o alana kayar,
     /// varınca yalnızca o pencereyi öne alır. Alan bilinmiyorsa false.
     static func slideAndFocus(pid: pid_t, windowID: CGWindowID, fallback: @escaping @MainActor () -> Void) -> Bool {

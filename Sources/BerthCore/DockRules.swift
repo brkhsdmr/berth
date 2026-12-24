@@ -58,6 +58,17 @@ public enum NewWindowItem {
         }
     }
 
+    /// Dock menüsüne kendi öğesini koyan uygulamalar; öğe menü çubuğunda kısayolundan bulunur (dilden bağımsız).
+    /// Windows App: "Connection Center" (⇧⌘K), kayıtlı bilgisayarlar ve yeni bağlantı.
+    private static let dockExtras: [String: (key: String, modifiers: Int)] = ["com.microsoft.rdc.macos": ("K", 1)]
+
+    public static func hasDockExtra(bundleID: String) -> Bool { dockExtras[bundleID] != nil }
+
+    public static func isDockExtra(_ item: Item, bundleID: String) -> Bool {
+        guard let extra = dockExtras[bundleID] else { return false }
+        return item.key.uppercased() == extra.key && item.modifiers == extra.modifiers
+    }
+
     /// Belgesi pencere olan uygulamalar: ⌘N'nin adı "Yeni Belge" gibi olsa da yeni pencere açar.
     static let documentApps: Set<String> = [
         "com.microsoft.Excel", "com.microsoft.Word", "com.microsoft.Powerpoint", "com.apple.TextEdit",

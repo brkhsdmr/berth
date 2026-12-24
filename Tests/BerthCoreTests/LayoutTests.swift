@@ -1097,6 +1097,16 @@ final class DockRulesTests: XCTestCase {
         XCTAssertNil(NewWindowItem.choose(from: [I(title: "New Repository…", key: "N", modifiers: 0)], bundleID: "com.github.GitHubClient"))
         XCTAssertEqual(NewWindowItem.choose(from: [I(title: "New Workbook", key: "N", modifiers: 0)], bundleID: "com.microsoft.Excel"), 0)
     }
+
+    func testDockExtra() {
+        typealias I = NewWindowItem.Item
+        let windowsApp = "com.microsoft.rdc.macos"
+        XCTAssertTrue(NewWindowItem.isDockExtra(I(title: "Connection Center", key: "K", modifiers: 1), bundleID: windowsApp))
+        // ⌘K hızlı bağlantı, ⌃⌘K klavye kipi: aynı harf, başka iş.
+        XCTAssertFalse(NewWindowItem.isDockExtra(I(title: "PC Quick Connect...", key: "K", modifiers: 0), bundleID: windowsApp))
+        XCTAssertFalse(NewWindowItem.isDockExtra(I(title: "Scancode", key: "K", modifiers: 4), bundleID: windowsApp))
+        XCTAssertFalse(NewWindowItem.isDockExtra(I(title: "Connection Center", key: "K", modifiers: 1), bundleID: "com.google.Chrome"))
+    }
 }
 
 final class FullScreenWindowTests: XCTestCase {

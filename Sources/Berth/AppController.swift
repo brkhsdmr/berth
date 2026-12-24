@@ -674,6 +674,14 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         if let running {
+            if let extra = WindowActivator.dockExtra(pid: running.processIdentifier, bundleID: id) {
+                menu.addItem(BlockMenuItem(extra.title, symbol: "plus.rectangle") { [weak self] in
+                    // Uygulama kendiliğinden öne gelir; pencere yeni açılıyorsa bu ekrana alınır.
+                    let existing = Set(WindowActivator.windowElements(pid: running.processIdentifier).keys)
+                    WindowActivator.press(extra.element)
+                    self?.bringNewWindow(of: entry, to: Self.cgVisibleFrame(screen), excluding: existing, attempts: 12)
+                })
+            }
             if WindowActivator.canOpenNewWindow(pid: running.processIdentifier, bundleID: id) {
                 menu.addItem(BlockMenuItem(tx("Yeni pencere", "New Window"), symbol: "plus.rectangle") { [weak self] in self?.openWindow(of: entry, on: screen) })
             }
