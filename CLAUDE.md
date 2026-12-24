@@ -45,6 +45,7 @@ Yalnızca debug derlemesinde. macOS'ta `DistributedNotificationCenter` bildiriml
 | `searchPreview` | sorgu (boş: kapat) | sahneyi aramayla aç |
 | `settings`, `settingsPage` | sayfa raw değeri | ayarları aç |
 | `dockPreview` | bundle id (boş: kapat) | o Dock simgesinin önizlemesini aç ve açık tut |
+| `dockMenuTest` | bundle id, dahili ekran için sonuna `@dahili` | Berth Dock'unda o simgenin sağ tık menüsünü 1,5 sn aç |
 | `edgeSwitchTest` | `left` / `right` | kenar geçişinin masaüstü değiştirmesini dene |
 | `remoteToggle`, `layoutCapture`, `snapTest` | | köprü ve düzen sınamaları |
 

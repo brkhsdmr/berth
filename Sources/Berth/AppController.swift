@@ -385,6 +385,18 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { DockTrace.log("uzak aç/kapat gönderildi: \(self?.remoteBridge.sendToggle() ?? false)") }
         }
+        // Dock simgesinin sağ tık menüsü: "<bundleid>[@dahili]"; 1,5 sn sonra kapanır.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("io.github.brkhsdmr.berth.dockMenuTest"),
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let parts = (note.object as? String ?? "").split(separator: "@").map(String.init)
+            MainActor.assumeIsolated {
+                guard let id = parts.first else { return }
+                self?.screenDocks.testMenu(bundleID: id, builtIn: parts.contains("dahili"))
+            }
+        }
         // Yalnızca okur: düzeni yakalayıp kayda yazar, hiçbir pencereyi taşımaz.
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("io.github.brkhsdmr.berth.layoutCapture"),

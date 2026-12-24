@@ -389,6 +389,14 @@ final class DockStripView: NSView {
         guard let index = icons.firstIndex(where: { $0.entry.bundleID == bundleID }), let frame = screenFrame(of: index) else { return nil }
         return DockWatcher.Item(title: icons[index].entry.title, bundleID: bundleID, frame: frame, isFixedFrame: true)
     }
+
+    /// Sınama: simgenin sağ tık menüsünü açar, 1,5 sn sonra kapatır.
+    func testMenu(bundleID: String) {
+        guard let index = icons.firstIndex(where: { $0.entry.bundleID == bundleID }), let menu = menuFor?(icons[index].entry) else { return }
+        let timer = Timer(timeInterval: 1.5, repeats: false) { _ in MainActor.assumeIsolated { menu.cancelTracking() } }
+        RunLoop.main.add(timer, forMode: .common)
+        popUp(menu, besides: index)
+    }
     #endif
 
     /// Önizleme simgenin yanına oturur; kare CGWindowList uzayında verilir.
@@ -406,7 +414,24 @@ final class DockStripView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         guard let index = index(at: convert(event.locationInWindow, from: nil)), let menu = menuFor?(icons[index].entry) else { return }
         setHovered(nil)
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        popUp(menu, besides: index)
+    }
+
+    /// Menü simgenin yanında, Dock'un durduğu ekranın içinde açılır. Yer AppKit'e bırakılırsa
+    /// (`popUpContextMenu`) ekranın alt kenarına sığmayan menü ekranın en üstüne gidebiliyor.
+    private func popUp(_ menu: NSMenu, besides index: Int) {
+        guard let window, let screen = window.screen else { return }
+        let icon = window.convertToScreen(convert(icons[index].frame, to: nil))
+        let bar = window.frame
+        let size = menu.size
+        let gap: CGFloat = 6
+        let area = screen.frame.insetBy(dx: 8, dy: 8)
+        var origin = vertical
+            ? CGPoint(x: bar.midX < screen.frame.midX ? bar.maxX + gap : bar.minX - gap - size.width, y: icon.midY + size.height / 2)
+            : CGPoint(x: icon.midX - size.width / 2, y: bar.maxY + gap + size.height)
+        origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
+        origin.y = min(area.maxY, max(origin.y, area.minY + size.height))
+        menu.popUp(positioning: nil, at: origin, in: nil)
     }
 
     override func mouseDragged(with event: NSEvent) {

@@ -114,6 +114,10 @@ final class ScreenDocks {
     func item(bundleID: String, builtIn: Bool) -> DockWatcher.Item? {
         bars.first { builtIn ? CGDisplayIsBuiltin($0.key) != 0 : $0.key == CGMainDisplayID() }?.value.view.item(bundleID: bundleID)
     }
+
+    func testMenu(bundleID: String, builtIn: Bool) {
+        bars.first { builtIn ? CGDisplayIsBuiltin($0.key) != 0 : $0.key == CGMainDisplayID() }?.value.view.testMenu(bundleID: bundleID)
+    }
     #endif
 
     func refreshSoon() {
