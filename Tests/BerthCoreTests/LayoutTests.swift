@@ -1098,6 +1098,17 @@ final class DockRulesTests: XCTestCase {
         XCTAssertEqual(NewWindowItem.choose(from: [I(title: "New Workbook", key: "N", modifiers: 0)], bundleID: "com.microsoft.Excel"), 0)
     }
 
+    func testDockTarget() {
+        // Eski pencere (küçük kimlik) arkada: öndeki gelir.
+        XCTAssertEqual(DockTarget.choose(from: [(328, .visible, 5), (668, .visible, 1)], lastFocused: nil), 668)
+        // Görünen pencere, başka masaüstündeki son odaktan ve küçültülmüşten önce gelir.
+        XCTAssertEqual(DockTarget.choose(from: [(1, .elsewhere, 9), (2, .visible, 3), (3, .minimized, 0)], lastFocused: 1), 2)
+        // Görünen yoksa son odaktaki, o da yoksa sıradaki; küçültülmüş en son.
+        XCTAssertEqual(DockTarget.choose(from: [(1, .elsewhere, 9), (2, .elsewhere, 3), (3, .minimized, 0)], lastFocused: 1), 1)
+        XCTAssertEqual(DockTarget.choose(from: [(1, .elsewhere, 9), (2, .elsewhere, 3), (3, .minimized, 0)], lastFocused: 3), 2)
+        XCTAssertNil(DockTarget.choose(from: [], lastFocused: nil))
+    }
+
     func testDockExtra() {
         typealias I = NewWindowItem.Item
         let windowsApp = "com.microsoft.rdc.macos"

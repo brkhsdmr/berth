@@ -385,6 +385,19 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { DockTrace.log("uzak aç/kapat gönderildi: \(self?.remoteBridge.sendToggle() ?? false)") }
         }
+        // Dock simgesine tıklama, ana ekranda: "<bundleid>".
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("io.github.brkhsdmr.berth.dockClickTest"),
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let id = note.object as? String
+            MainActor.assumeIsolated {
+                guard let self, let screen = NSScreen.screens.first,
+                      let entry = self.dockWatcher.applicationEntries().first(where: { $0.bundleID == id }) else { return }
+                _ = self.dockIconClicked(entry, frame: .zero, screen: screen)
+            }
+        }
         // Dock simgesinin sağ tık menüsü: "<bundleid>[@dahili]"; 1,5 sn sonra kapanır.
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("io.github.brkhsdmr.berth.dockMenuTest"),
@@ -615,7 +628,7 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         if on { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.screenDocks.refreshSoon() } }
     }
 
-    /// Berth Dock'unda simgeye tıklandı: o ekrandaki (en öndeki) penceresi öne gelir. O ekranda penceresi
+    /// Berth Dock'unda simgeye tıklandı: o ekrandaki en son kullanılan penceresi (`DockTarget`) öne gelir. O ekranda penceresi
     /// yoksa orada yeni pencere açılır: çalışan uygulamada ⌘N menü öğesine basılır, kapalıysa uygulama
     /// açılır; pencere başka ekranda belirirse bu ekrana taşınır.
     private func dockIconClicked(_ entry: DockWatcher.Entry, frame: CGRect, screen: NSScreen) -> Bool {
@@ -623,7 +636,16 @@ final class AppController: NSObject, NSApplicationDelegate, SceneViewDelegate {
         let windows = entry.bundleID.flatMap { snapshot.app($0) }?.windows ?? []
         dockPreview.hide()
         screenDocks.refreshSoon()
-        if let window = windows.first {
+        // Liste açılış sırasında; öne en son kullanılan pencere gelmeli.
+        let target = windows.count < 2 ? windows.first?.id : DockTarget.choose(from: windows.map { window in
+            let place: DockTarget.Place = switch window.state {
+            case .visible: .visible
+            case .minimized: .minimized
+            case .otherSpace, .fullScreen, .hidden: .elsewhere
+            }
+            return (window.id, place, window.zRank)
+        }, lastFocused: windows.first.flatMap { WindowActivator.focusedWindowID(pid: $0.pid) })
+        if let window = windows.first(where: { $0.id == target }) {
             // Yalnızca bu ekrandaki pencere öne gelsin; olmuyorsa (başka masaüstü, küçültülmüş) olağan yol.
             focusWindow(window)
             return false

@@ -44,6 +44,27 @@ public struct DockPins: Equatable, Sendable {
 
 /// Uygulamanın menüsünde "yeni pencere" açan öğeyi bulur. ⌘N her uygulamada pencere açmıyor
 /// (VS Code'da dosya, GitHub Desktop'ta depo, Mail'de ileti); öğenin adına bakılır.
+/// Dock simgesine tıklanınca öne gelecek pencere.
+public enum DockTarget {
+    public enum Place: Int, Sendable {
+        /// Şu anki masaüstünde görünüyor.
+        case visible
+        /// Başka masaüstünde, tam ekranda ya da gizli.
+        case elsewhere
+        case minimized
+    }
+
+    /// Önce bu masaüstünde görünenlerin en öndeki (en son kullanılan), yoksa uygulamanın son odaktaki
+    /// penceresi, yoksa sıradaki; küçültülmüş olan en son. `rank`: ön-arka sırası, 0 en önde.
+    public static func choose(from windows: [(id: UInt32, place: Place, rank: Int)], lastFocused: UInt32?) -> UInt32? {
+        windows.min { a, b in
+            if a.place != b.place { return a.place.rawValue < b.place.rawValue }
+            if a.place != .visible, (a.id == lastFocused) != (b.id == lastFocused) { return a.id == lastFocused }
+            return a.rank < b.rank
+        }?.id
+    }
+}
+
 public enum NewWindowItem {
     public struct Item: Equatable, Sendable {
         public let title: String

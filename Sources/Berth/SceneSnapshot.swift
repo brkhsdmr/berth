@@ -243,7 +243,15 @@ enum SceneSource {
         let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
         let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
 
-        var rank = 0
+        // `.optionAll` gerçek ön-arka sırasını vermiyor (ölçüldü); ekrandaki pencerelerin sırası ayrıca okunur,
+        // ekranda olmayanlar onların arkasına dizilir.
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var frontRank: [CGWindowID: Int] = [:]
+        for (index, info) in onScreen.enumerated() {
+            if let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value { frontRank[id] = index }
+        }
+
+        var rank = onScreen.count
         for info in list {
             guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                   let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -348,7 +356,7 @@ enum SceneSource {
                 state: state,
                 spaceID: spaceID,
                 badge: badge,
-                zRank: rank,
+                zRank: frontRank[number] ?? rank,
                 appIndex: windowsByApp[appID]?.count ?? 0
             ))
             rank += 1
